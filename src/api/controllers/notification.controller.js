@@ -24,9 +24,75 @@ exports.savePushToken = async (req, res) => {
   }
 };
 
+const toCount = (v) => {
+  const n = parseInt(v, 10);
+  return Number.isFinite(n) && n >= 0 ? n : null;
+};
+
+// Sanitizes the admin's segment filters; returns the cleaned audience + its User query
+function buildAudience(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const audience = {};
+  const filter = {};
+
+  if (raw.activity === "never") {
+    audience.activity = "never";
+    filter["stats.gamesPlayed"] = { $in: [0, null] };
+  } else {
+    const games = {};
+    const min = toCount(raw.minGames);
+    const max = toCount(raw.maxGames);
+    if (raw.activity === "played") {
+      audience.activity = "played";
+      games.$gte = 1;
+    }
+    if (min !== null) {
+      audience.minGames = min;
+      games.$gte = Math.max(games.$gte || 0, min);
+    }
+    if (max !== null) {
+      audience.maxGames = max;
+      games.$lte = max;
+    }
+    if (Object.keys(games).length) filter["stats.gamesPlayed"] = games;
+  }
+
+  if (raw.authProvider === "guest" || raw.authProvider === "google") {
+    audience.authProvider = raw.authProvider;
+    filter.authProvider = raw.authProvider;
+  }
+  if (raw.referred === "yes") filter.referredBy = { $ne: null };
+  if (raw.referred === "no") filter.referredBy = null;
+  if (raw.referred === "yes" || raw.referred === "no") audience.referred = raw.referred;
+
+  const joined = dateRange(raw.joinedFrom, raw.joinedTo);
+  if (joined) {
+    filter.createdAt = joined;
+    if (joined.$gte) audience.joinedFrom = raw.joinedFrom;
+    if (joined.$lt) audience.joinedTo = raw.joinedTo;
+  }
+
+  return Object.keys(audience).length ? { audience, filter } : null;
+}
+
+exports.getAudienceCount = async (req, res) => {
+  try {
+    const seg = buildAudience(req.body.audience);
+    const filter = seg ? seg.filter : {};
+    const [total, reachable] = await Promise.all([
+      User.countDocuments(filter),
+      User.countDocuments({ ...filter, expoPushToken: { $ne: null } }),
+    ]);
+    res.json({ success: true, data: { total, reachable } });
+  } catch (err) {
+    console.error("Audience count error:", err);
+    res.status(500).json({ success: false, message: "Server error" });
+  }
+};
+
 exports.sendNotification = async (req, res) => {
   try {
-    const { title, body, userIds } = req.body;
+    const { title, body, userIds, audience } = req.body;
 
     if (!title || !body) {
       return res
@@ -34,15 +100,31 @@ exports.sendNotification = async (req, res) => {
         .json({ success: false, message: "Title and body are required" });
     }
 
-    const type = userIds && userIds.length > 0 ? "targeted" : "broadcast";
+    const targeted = Array.isArray(userIds) && userIds.length > 0;
+    const seg = targeted ? null : buildAudience(audience);
+    if (audience && !targeted && !seg) {
+      return res
+        .status(400)
+        .json({ success: false, message: "Pick at least one audience filter" });
+    }
+
+    const type = targeted ? "targeted" : seg ? "segment" : "broadcast";
 
     const notification = await sendPushNotification({
       title,
       body,
-      userIds: userIds || undefined,
+      userIds: targeted ? userIds : undefined,
+      userFilter: seg?.filter,
+      audience: seg?.audience,
       type,
       sentBy: req.admin.id,
     });
+
+    if (!notification) {
+      return res
+        .status(400)
+        .json({ success: false, message: "No players with push enabled match this audience" });
+    }
 
     res.json({ success: true, data: { notification } });
   } catch (err) {
@@ -57,11 +139,11 @@ exports.getNotifications = async (req, res) => {
     const limit = parseInt(req.query.limit) || 20;
     const skip = (page - 1) * limit;
 
-    // ?search=&type=broadcast|targeted|contact_response&from=&to=
+    // ?search=&type=broadcast|targeted|segment|contact_response&from=&to=
     const query = {};
     const rx = containsRegex(req.query.search);
     if (rx) query.$or = [{ title: rx }, { body: rx }];
-    if (["broadcast", "targeted", "contact_response"].includes(req.query.type)) {
+    if (["broadcast", "targeted", "segment", "contact_response"].includes(req.query.type)) {
       query.type = req.query.type;
     }
     const sent = dateRange(req.query.from, req.query.to);

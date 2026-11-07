@@ -17,7 +17,9 @@ async function getExpo() {
  * @param {string} params.body
  * @param {Object} [params.data]
  * @param {string[]} [params.userIds] - If omitted, sends to all users with tokens
- * @param {string} [params.type] - "broadcast" | "targeted" | "contact_response"
+ * @param {Object} [params.userFilter] - Extra User query (segment sends)
+ * @param {Object} [params.audience] - Segment description stored on the record
+ * @param {string} [params.type] - "broadcast" | "targeted" | "segment" | "contact_response"
  * @param {string} [params.sentBy] - Admin ID
  */
 async function sendPushNotification({
@@ -25,13 +27,15 @@ async function sendPushNotification({
   body,
   data = {},
   userIds,
+  userFilter,
+  audience = null,
   type = "broadcast",
   sentBy = null,
 }) {
   const { Expo, expo } = await getExpo();
 
   // Build query for users with valid push tokens
-  const query = { expoPushToken: { $ne: null } };
+  const query = { ...userFilter, expoPushToken: { $ne: null } };
   if (userIds && userIds.length > 0) {
     query._id = { $in: userIds };
   }
@@ -75,6 +79,7 @@ async function sendPushNotification({
     type,
     recipients: recipientIds,
     recipientCount: recipientIds.length,
+    audience,
     sentBy,
   });
 

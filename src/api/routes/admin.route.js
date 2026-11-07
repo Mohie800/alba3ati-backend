@@ -71,6 +71,11 @@ router.post(
   adminAuth,
   notificationController.sendNotification,
 );
+router.post(
+  "/notifications/audience-count",
+  adminAuth,
+  notificationController.getAudienceCount,
+);
 router.get(
   "/notifications",
   adminAuth,
