@@ -63,6 +63,7 @@ exports.updateSettings = async (req, res) => {
       appStoreUrl,
       maintenanceMode,
       maintenanceMessage,
+      onlineRolesFree,
       coinRewards,
       communityLinks,
       referral,
@@ -80,6 +81,8 @@ exports.updateSettings = async (req, res) => {
       settings.maintenanceMode = maintenanceMode;
     if (typeof maintenanceMessage === "string")
       settings.maintenanceMessage = maintenanceMessage;
+    if (typeof onlineRolesFree === "boolean")
+      settings.onlineRolesFree = onlineRolesFree;
     if (coinRewards && typeof coinRewards === "object") {
       if (typeof coinRewards.gameComplete === "number")
         settings.coinRewards.gameComplete = coinRewards.gameComplete;

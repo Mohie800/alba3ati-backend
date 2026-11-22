@@ -1,5 +1,6 @@
-const { ROLES, MANDATORY_ROLE_IDS } = require("../../utils/constants");
+const { ROLES, MANDATORY_ROLE_IDS, FREE_ROLE_IDS } = require("../../utils/constants");
 const RoleConfig = require("../models/roleConfig.model");
+const AppSettings = require("../models/appSettings.model");
 
 // Merge the hardcoded ROLES with their admin config, flagging mandatory
 // (core) roles that the admin is not allowed to lock.
@@ -18,6 +19,7 @@ async function buildRoleList() {
       locked: cfg ? cfg.locked : false,
       price: cfg ? cfg.price : 0,
       mandatory: MANDATORY_ROLE_IDS.includes(r.id),
+      alwaysFree: FREE_ROLE_IDS.includes(r.id),
     };
   });
 }
@@ -26,7 +28,11 @@ async function buildRoleList() {
 exports.getRoles = async (req, res) => {
   try {
     const roles = await buildRoleList();
-    res.json({ success: true, data: { roles } });
+    const settings = await AppSettings.getSettings();
+    res.json({
+      success: true,
+      data: { roles, onlineRolesFree: settings.onlineRolesFree !== false },
+    });
   } catch (err) {
     res.status(500).json({ success: false, message: "Server error" });
   }
@@ -46,14 +52,14 @@ exports.updateRole = async (req, res) => {
     }
 
     const wantLocked = !!locked;
-    if (wantLocked && MANDATORY_ROLE_IDS.includes(roleId)) {
+    const priceNum = Number(price);
+    if (FREE_ROLE_IDS.includes(roleId) && (wantLocked || priceNum > 0)) {
       return res.status(400).json({
         success: false,
-        message: "Core roles cannot be locked",
+        message: "Free roles cannot be locked or priced",
       });
     }
 
-    const priceNum = Number(price);
     if (Number.isNaN(priceNum) || priceNum < 0) {
       return res.status(400).json({
         success: false,
@@ -85,6 +91,7 @@ exports.updateRole = async (req, res) => {
           locked: config.locked,
           price: config.price,
           mandatory: MANDATORY_ROLE_IDS.includes(roleId),
+          alwaysFree: FREE_ROLE_IDS.includes(roleId),
         },
       },
     });

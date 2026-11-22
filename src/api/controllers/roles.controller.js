@@ -1,11 +1,13 @@
-const { ROLES, MANDATORY_ROLE_IDS } = require("../../utils/constants");
+const { ROLES, FREE_ROLE_IDS } = require("../../utils/constants");
 const RoleConfig = require("../models/roleConfig.model");
+const AppSettings = require("../models/appSettings.model");
 const User = require("../models/user.model");
 const CoinTransaction = require("../models/coinTransaction.model");
 
-// Merge the hardcoded ROLES with their admin config (locked/price). Roles
-// without a RoleConfig document default to { locked: false, price: 0 }.
-async function buildRoleList() {
+// Merge the hardcoded ROLES with their admin config. `locked` is the effective
+// online lock (false for every role while onlineRolesFree is on) so app builds
+// that read it directly follow the switch. `price` > 0 marks a paid role.
+async function buildRoleList(onlineRolesFree) {
   const configs = await RoleConfig.find();
   const byId = {};
   configs.forEach((c) => {
@@ -13,12 +15,13 @@ async function buildRoleList() {
   });
   return ROLES.map((r) => {
     const cfg = byId[r.id];
+    const free = FREE_ROLE_IDS.includes(r.id);
     return {
       roleId: r.id,
       name: r.name,
       color: r.color,
-      locked: cfg ? cfg.locked : false,
-      price: cfg ? cfg.price : 0,
+      locked: !free && !onlineRolesFree && !!(cfg && cfg.locked),
+      price: free ? 0 : cfg ? cfg.price : 0,
     };
   });
 }
@@ -28,8 +31,10 @@ exports.buildRoleList = buildRoleList;
 // GET /api/roles — public list of roles with lock/price metadata.
 exports.getRoles = async (req, res) => {
   try {
-    const roles = await buildRoleList();
-    res.json({ success: true, data: { roles } });
+    const settings = await AppSettings.getSettings();
+    const onlineRolesFree = settings.onlineRolesFree !== false;
+    const roles = await buildRoleList(onlineRolesFree);
+    res.json({ success: true, data: { roles, onlineRolesFree } });
   } catch (err) {
     res.status(500).json({ success: false, message: "Server error" });
   }
@@ -66,14 +71,15 @@ exports.purchaseRole = async (req, res) => {
       return res.status(404).json({ success: false, error: "role_not_found" });
     }
 
-    // Core roles are never sellable, even if a stale config marks one locked.
-    if (MANDATORY_ROLE_IDS.includes(roleId)) {
+    // Free roles are never sellable, even if a stale config prices one.
+    if (FREE_ROLE_IDS.includes(roleId)) {
       return res.status(400).json({ success: false, error: "not_purchasable" });
     }
 
-    // Only locked, priced roles are purchasable.
+    // Any priced role can be bought, even while it is free online: owning it
+    // unlocks it in offline mode (and online whenever online locks are on).
     const config = await RoleConfig.findOne({ roleId });
-    if (!config || !config.locked || !(config.price > 0)) {
+    if (!config || !(config.price > 0)) {
       return res.status(400).json({ success: false, error: "not_purchasable" });
     }
 

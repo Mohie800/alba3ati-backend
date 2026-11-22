@@ -13,6 +13,10 @@ exports.ROLES = [
 // Core roles that every game requires — these can never be locked/sold.
 exports.MANDATORY_ROLE_IDS = ["1", "2"];
 
+// Roles that are free everywhere (online and offline); never priced or sold.
+// Mirrored in alba3ati-app/constants/theme.ts.
+exports.FREE_ROLE_IDS = ["1", "2", "3", "4"];
+
 exports.ROUND_TIME = 70;
 exports.DIS_DUE = 10;
 exports.VOTE_TIME = 30;

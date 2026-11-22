@@ -1,10 +1,12 @@
-const { ROUND_TIME, MANDATORY_ROLE_IDS } = require("../../utils/constants");
+const { ROUND_TIME, FREE_ROLE_IDS } = require("../../utils/constants");
 const Room = require("../models/room.model");
 const RoleConfig = require("../models/roleConfig.model");
+const AppSettings = require("../models/appSettings.model");
 const User = require("../models/user.model");
 const { setPhase, startPhaseTimer } = require("./timer.game");
 const { withRoomLock } = require("./roomLock");
-const { PLAYER_POPULATE } = require("./roomUtils");
+const { PLAYER_POPULATE, pidOf } = require("./roomUtils");
+const { validateDistribution, assignRoles } = require("./engine/rules");
 
 exports.assignRoles = (io, socket, arg) => {
   const roomId = arg && arg.roomId;
@@ -32,21 +34,19 @@ const assignRolesLocked = async (
     // Entries of deleted users (null) are hidden from clients, so they are
     // neither counted nor dealt a role.
     const realPlayers = room.players.filter((p) => p.player);
-    const counts = Object.values(distribution || {});
-    const total = counts.reduce((sum, c) => sum + (Number(c) || 0), 0);
-    if (
-      counts.some((c) => !Number.isInteger(c) || c < 0) ||
-      total < realPlayers.length ||
-      total > realPlayers.length * 2
-    ) {
+    if (!validateDistribution(distribution, realPlayers.length).ok) {
       socket.emit("assignmentError", { message: "توزيع الأدوار غير صالح" });
       return;
     }
 
     // Locked-role gate: a locked role may only be put into play if the HOST
-    // owns it. Mandatory core roles are always allowed. Once allowed, the role
-    // can be assigned to any player. Rooms with no locked roles skip this.
-    const lockedCfgs = await RoleConfig.find({ locked: true }).select("roleId");
+    // owns it. Free roles are always allowed. Once allowed, the role can be
+    // assigned to any player. Skipped while every role is free online.
+    const settings = await AppSettings.getSettings();
+    const lockedCfgs =
+      settings.onlineRolesFree !== false
+        ? []
+        : await RoleConfig.find({ locked: true }).select("roleId");
     if (lockedCfgs.length) {
       const lockedSet = new Set(lockedCfgs.map((c) => c.roleId));
       const selectedLocked = Object.entries(distribution || {})
@@ -54,7 +54,7 @@ const assignRolesLocked = async (
           ([rid, count]) =>
             count > 0 &&
             lockedSet.has(rid) &&
-            !MANDATORY_ROLE_IDS.includes(rid)
+            !FREE_ROLE_IDS.includes(rid)
         )
         .map(([rid]) => rid);
       if (selectedLocked.length) {
@@ -73,17 +73,9 @@ const assignRolesLocked = async (
     room.discussionTime = discussionTime * 60;
     room.votesVisible = votesVisible;
     room.deadChat = !!deadChat;
-    // Create role array based on distribution
-    const rolePool = [];
-    Object.entries(distribution).forEach(([roleId, count]) => {
-      rolePool.push(...Array(count).fill(roleId));
-    });
-
-    // Shuffle players and assign roles
-    const shuffledPlayers = shuffleArray([...realPlayers]);
-    shuffledPlayers.forEach((player, index) => {
-      // Assign the role from rolePool to the player's roleId
-      player.roleId = rolePool[index];
+    const dealt = assignRoles(realPlayers.map(pidOf), distribution);
+    realPlayers.forEach((player) => {
+      player.roleId = dealt[pidOf(player)];
     });
 
     // Update room with assignments
@@ -103,13 +95,4 @@ const assignRolesLocked = async (
     console.log(error);
     socket.emit("assignmentError", { message: "Failed to assign roles" });
   }
-};
-
-// Helper function to shuffle array
-const shuffleArray = (array) => {
-  for (let i = array.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [array[i], array[j]] = [array[j], array[i]];
-  }
-  return array;
 };
