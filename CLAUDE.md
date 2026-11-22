@@ -10,7 +10,7 @@ Alba3ati is a real-time multiplayer game server for a Sudanese Mafia/Werewolf va
 
 - `npm run dev` — Start dev server with nodemon (port 3009 by default)
 - `npm install` — Install dependencies
-- No test framework is configured yet
+- `npm test` — engine tests with `node:test` (`src/tests`, Node 21+ for the glob)
 
 ## Required Environment
 

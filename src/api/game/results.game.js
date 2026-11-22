@@ -6,28 +6,13 @@ const { getRoleDeclarations } = require("./declareRole.game");
 const { updatePlayerStats } = require("./statsUpdate.game");
 const { recordGameEnd } = require("./dailyStats.game");
 const { PLAYER_POPULATE } = require("./roomUtils");
+const { decideWinner } = require("./engine/rules");
 
 // Discussion timer expired. The timer already emitted "timerEnds".
 const startVotingPhase = async (io, roomId) => {
   const room = await Room.findOne({ roomId });
   if (!room || room.status !== "playing" || room.gamePhase !== "discussion") return;
   await advanceToVoting(io, room, { emitTimerEnds: false });
-};
-
-// Winner per the alive players, or null if the game goes on.
-const decideWinner = (alivePlayers) => {
-  const ba3atiCount = alivePlayers.filter(
-    (p) => p.roleId === "1" || p.roleId === "7",
-  ).length;
-  const abuJanzeerCount = alivePlayers.filter((p) => p.roleId === "5").length;
-  const villagersCount = alivePlayers.filter(
-    (p) => p.roleId !== "1" && p.roleId !== "5" && p.roleId !== "7",
-  ).length;
-  if (alivePlayers.length === 1 && abuJanzeerCount === 1) return "3"; // abu janzeer
-  if (ba3atiCount > 0 && ba3atiCount > villagersCount + abuJanzeerCount) return "1"; // ba3ati
-  if (villagersCount > 0 && ba3atiCount === 0 && abuJanzeerCount === 0) return "2"; // villagers
-  if (alivePlayers.length === 0) return "0"; // draw
-  return null;
 };
 
 // Runs under the room lock after night results (voted=false) or vote results

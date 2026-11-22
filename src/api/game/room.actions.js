@@ -1,7 +1,9 @@
 const Room = require("../models/room.model");
 const { claculateResult } = require("./calculate.game");
 const { withRoomLock } = require("./roomLock");
-const { PLAYER_POPULATE, pidOf } = require("./roomUtils");
+const { PLAYER_POPULATE, findPlayer } = require("./roomUtils");
+const { validateAction, jenabuCompare } = require("./engine/rules");
+const { roomToState } = require("./engine/adapter");
 const { broadcastRoomsUpdate } = require("./roomsList");
 const { setPhase } = require("./timer.game");
 
@@ -43,6 +45,13 @@ const resoveAction = async (roomId, io, socket, updated) => {
   }
 };
 
+// Engine rule check; emits actionError only for rejections the player should see.
+const allowed = (socket, room, action) => {
+  const res = validateAction(roomToState(room), action);
+  if (!res.ok && res.error) socket.emit("actionError", { message: res.error });
+  return res.ok;
+};
+
 // Query helper: $elemMatch ensures all conditions match the SAME array element.
 // Actions are only accepted during the night of a running game.
 const playerElemMatch = (roomId, playerId) => ({
@@ -59,23 +68,7 @@ exports.al3omdaAction = async (io, socket, { roomId, targetId, playerId }) => {
     const room = await Room.findOne({ roomId }).populate(PLAYER_POPULATE);
     if (!room) return;
 
-    // Cannot protect the same player two nights in a row (per al3omda)
-    const myLastTarget =
-      room.lastAl3omdaTargets && room.lastAl3omdaTargets.get
-        ? room.lastAl3omdaTargets.get(playerId)
-        : null;
-    if (myLastTarget && myLastTarget === targetId) {
-      socket.emit("actionError", {
-        message: "لا يمكنك حماية نفس اللاعب ليلتين متتاليتين",
-      });
-      return;
-    }
-
-    // Validate target is alive and in the room
-    const targetPlayer = room.players.find(
-      (p) => pidOf(p) === targetId,
-    );
-    if (!targetPlayer || targetPlayer.status !== "alive") return;
+    if (!allowed(socket, room, { type: "al3omdaProtect", player: playerId, target: targetId })) return;
 
     // Atomically update player status and push target
     const updated = await Room.findOneAndUpdate(
@@ -101,11 +94,7 @@ exports.ba3atiAction = async (io, socket, { roomId, targetId, playerId }) => {
     const room = await Room.findOne({ roomId }).populate(PLAYER_POPULATE);
     if (!room) return;
 
-    // Validate target is alive and in the room
-    const targetPlayer = room.players.find(
-      (p) => pidOf(p) === targetId,
-    );
-    if (!targetPlayer || targetPlayer.status !== "alive") return;
+    if (!allowed(socket, room, { type: "ba3atiKill", player: playerId, target: targetId })) return;
 
     // Atomically update player status and push target
     const updated = await Room.findOneAndUpdate(
@@ -130,17 +119,7 @@ exports.damazeenAction = async (io, socket, { roomId, targetId, playerId }) => {
     const room = await Room.findOne({ roomId }).populate(PLAYER_POPULATE);
     if (!room) return;
 
-    // Damazeen can only attack once per game
-    if (room.damazeenAttackUsedBy.includes(playerId)) {
-      socket.emit("actionError", { message: "لقد استخدمت الهجوم بالفعل" });
-      return;
-    }
-
-    // Validate target is alive and in the room
-    const targetPlayer = room.players.find(
-      (p) => pidOf(p) === targetId,
-    );
-    if (!targetPlayer || targetPlayer.status !== "alive") return;
+    if (!allowed(socket, room, { type: "damazeenKill", player: playerId, target: targetId })) return;
 
     // Atomically update player status and push targets
     const updated = await Room.findOneAndUpdate(
@@ -168,11 +147,7 @@ exports.damazeenProtection = async (io, socket, { roomId, playerId }) => {
     const room = await Room.findOne({ roomId }).populate(PLAYER_POPULATE);
     if (!room) return;
 
-    // Damazeen can only protect once per game
-    if (room.damazeenProtectUsedBy.includes(playerId)) {
-      socket.emit("actionError", { message: "لقد استخدمت الحماية بالفعل" });
-      return;
-    }
+    if (!allowed(socket, room, { type: "damazeenProtect", player: playerId })) return;
 
     // Atomically update player status and set protection
     const updated = await Room.findOneAndUpdate(
@@ -201,11 +176,8 @@ exports.sitAlwada3Action = async (
     const room = await Room.findOne({ roomId }).populate(PLAYER_POPULATE);
     if (!room) return;
 
-    // Validate target is alive and in the room
-    const targetPlayer = room.players.find(
-      (p) => pidOf(p) === targetId,
-    );
-    if (!targetPlayer || targetPlayer.status !== "alive") return;
+    if (!allowed(socket, room, { type: "kashifReveal", player: playerId, target: targetId })) return;
+    const targetPlayer = findPlayer(room, targetId);
 
     // Atomically update player status and push target
     const updated = await Room.findOneAndUpdate(
@@ -241,11 +213,7 @@ exports.abuJanzeerAction = async (
     const room = await Room.findOne({ roomId }).populate(PLAYER_POPULATE);
     if (!room) return;
 
-    // Validate target is alive and in the room
-    const targetPlayer = room.players.find(
-      (p) => pidOf(p) === targetId,
-    );
-    if (!targetPlayer || targetPlayer.status !== "alive") return;
+    if (!allowed(socket, room, { type: "abuJanzeerKill", player: playerId, target: targetId })) return;
 
     // Atomically update player status and push target
     const updated = await Room.findOneAndUpdate(
@@ -270,17 +238,7 @@ exports.ballahAction = async (io, socket, { roomId, targetId, playerId }) => {
     const room = await Room.findOne({ roomId }).populate(PLAYER_POPULATE);
     if (!room) return;
 
-    // Ballah can only kill once per game
-    if (room.ballahAttackUsedBy.includes(playerId)) {
-      socket.emit("actionError", { message: "لقد استخدمت السيف بالفعل" });
-      return;
-    }
-
-    // Validate target is alive and in the room
-    const targetPlayer = room.players.find(
-      (p) => pidOf(p) === targetId,
-    );
-    if (!targetPlayer || targetPlayer.status !== "alive") return;
+    if (!allowed(socket, room, { type: "ballahKill", player: playerId, target: targetId })) return;
 
     // Atomically update player status and push targets
     const updated = await Room.findOneAndUpdate(
@@ -329,11 +287,7 @@ exports.ba3atiKabeerAction = async (
     const room = await Room.findOne({ roomId }).populate(PLAYER_POPULATE);
     if (!room) return;
 
-    // Validate target is alive and in the room
-    const targetPlayer = room.players.find(
-      (p) => pidOf(p) === targetId,
-    );
-    if (!targetPlayer || targetPlayer.status !== "alive") return;
+    if (!allowed(socket, room, { type: "kabeerKill", player: playerId, target: targetId })) return;
 
     // Atomically update player status and push target (kill mode)
     const updated = await Room.findOneAndUpdate(
@@ -362,25 +316,7 @@ exports.ba3atiKabeerConvert = async (
     const room = await Room.findOne({ roomId }).populate(PLAYER_POPULATE);
     if (!room) return;
 
-    // Ba3ati Kabeer can only convert once per game
-    if (room.ba3atiKabeerConvertUsedBy.includes(playerId)) {
-      socket.emit("actionError", { message: "لقد استخدمت التحويل بالفعل" });
-      return;
-    }
-
-    // Validate target is alive and in the room
-    const targetPlayer = room.players.find(
-      (p) => pidOf(p) === targetId,
-    );
-    if (!targetPlayer || targetPlayer.status !== "alive") return;
-
-    // Convert can only target non-ba3ati roles
-    if (targetPlayer.roleId === "1" || targetPlayer.roleId === "7") {
-      socket.emit("actionError", {
-        message: "لا يمكن تحويل لاعب من فريق البعاتي",
-      });
-      return;
-    }
+    if (!allowed(socket, room, { type: "kabeerConvert", player: playerId, target: targetId })) return;
 
     // Atomically update player status and push convert target
     const updated = await Room.findOneAndUpdate(
@@ -413,25 +349,18 @@ exports.jenabuAction = async (
     const room = await Room.findOne({ roomId }).populate(PLAYER_POPULATE);
     if (!room) return;
 
-    // Validate both targets are alive and different
-    if (target1Id === target2Id) return;
-    const target1Player = room.players.find(
-      (p) => pidOf(p) === target1Id,
-    );
-    const target2Player = room.players.find(
-      (p) => pidOf(p) === target2Id,
-    );
-    if (!target1Player || target1Player.status !== "alive") return;
-    if (!target2Player || target2Player.status !== "alive") return;
-
-    // Determine team for each target based on their current roleId
-    const getTeam = (roleId) => {
-      if (roleId === "1" || roleId === "7") return "ba3ati";
-      if (roleId === "5") return "abuJanzeer";
-      return "villagers";
-    };
-    const sameTeam =
-      getTeam(target1Player.roleId) === getTeam(target2Player.roleId);
+    if (
+      !allowed(socket, room, {
+        type: "jenabuCompare",
+        player: playerId,
+        target: target1Id,
+        target2: target2Id,
+      })
+    )
+      return;
+    const target1Player = findPlayer(room, target1Id);
+    const target2Player = findPlayer(room, target2Id);
+    const sameTeam = jenabuCompare(roomToState(room), target1Id, target2Id);
 
     // Atomically update player status and push targets
     const updated = await Room.findOneAndUpdate(
@@ -475,19 +404,7 @@ exports.wadAlzalatAction = async (
     const room = await Room.findOne({ roomId }).populate(PLAYER_POPULATE);
     if (!room) return;
 
-    // Wad Alzalat can only use water once per match
-    if (room.wadAlzalatUsedBy.includes(playerId)) {
-      socket.emit("actionError", {
-        message: "لقد استخدمت جردل الماء بالفعل",
-      });
-      return;
-    }
-
-    // Validate target is alive and in the room
-    const targetPlayer = room.players.find(
-      (p) => pidOf(p) === targetId,
-    );
-    if (!targetPlayer || targetPlayer.status !== "alive") return;
+    if (!allowed(socket, room, { type: "wadAlzalatSplash", player: playerId, target: targetId })) return;
 
     // Atomically update player status and push targets
     const updated = await Room.findOneAndUpdate(

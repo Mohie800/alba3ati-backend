@@ -1,7 +1,9 @@
 const Room = require("../models/room.model");
 const { cancelTimer, setPhase, startPhaseTimer } = require("./timer.game");
 const { VOTE_RESULTS_TIME } = require("../../utils/constants");
-const { PLAYER_POPULATE, findPlayer } = require("./roomUtils");
+const { PLAYER_POPULATE } = require("./roomUtils");
+const { resolveVote } = require("./engine/rules");
+const { roomToState, applyPlayersToRoom } = require("./engine/adapter");
 
 // Clears per-round action state for the next night.
 const resetRoundState = (room) => {
@@ -35,26 +37,8 @@ exports.claculateVoteResult = async (io, roomId) => {
   io.to(roomId).emit("stopTimer");
 
   // Only votes for players still alive count; anything else is ignored.
-  const voteCounts = {};
-  room.votes.forEach((votedPlayerId) => {
-    const target = findPlayer(room, votedPlayerId);
-    if (!target || target.status !== "alive") return;
-    voteCounts[votedPlayerId] = (voteCounts[votedPlayerId] || 0) + 1;
-  });
-
-  const maxVotes = Math.max(...Object.values(voteCounts), 0);
-  const potentialEliminated = Object.entries(voteCounts)
-    .filter(([_, count]) => count === maxVotes)
-    .map(([playerId]) => playerId);
-
-  let eliminated = null;
-  if (potentialEliminated.length === 1) {
-    const eliminatedPlayer = findPlayer(room, potentialEliminated[0]);
-    if (eliminatedPlayer) {
-      eliminatedPlayer.status = "dead";
-      eliminated = potentialEliminated[0];
-    }
-  }
+  const { state, eliminated } = resolveVote(roomToState(room), room.votes);
+  applyPlayersToRoom(room, state);
 
   setPhase(room, "voteResults", VOTE_RESULTS_TIME);
   // Clients get this round's votes; the saved room is already reset for the
