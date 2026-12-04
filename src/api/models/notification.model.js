@@ -6,7 +6,7 @@ const notificationSchema = new mongoose.Schema({
   data: { type: mongoose.Schema.Types.Mixed, default: {} },
   type: {
     type: String,
-    enum: ["broadcast", "targeted", "segment", "contact_response"],
+    enum: ["broadcast", "targeted", "segment", "contact_response", "game_forming"],
     default: "broadcast",
   },
   recipients: [{ type: mongoose.Schema.Types.ObjectId, ref: "User" }],

@@ -78,6 +78,7 @@ const {
 const { withRoomLock } = require("../api/game/roomLock");
 const { PLAYER_POPULATE, pidOf, findPlayer } = require("../api/game/roomUtils");
 const { broadcastRoomsUpdate } = require("../api/game/roomsList");
+const { maybeNotifyGameForming } = require("../api/services/gameFormingPush.service");
 const { seatSocket, takeOverSeat } = require("../api/game/roomMembership");
 
 function isMaintenanceActive(appSettings, userId) {
@@ -346,7 +347,10 @@ module.exports = (server) => {
 
     socket.emit("roomJoined", updatedRoom);
     io.to(roomId).emit("playerJoined", updatedRoom);
-    if (updatedRoom.isPublic) broadcastRoomsUpdate(io);
+    if (updatedRoom.isPublic) {
+      broadcastRoomsUpdate(io);
+      maybeNotifyGameForming(updatedRoom);
+    }
 
     // Re-evaluate quick play countdown when a new player joins
     if (updatedRoom.isQuickPlay) await evaluateCountdown(io, roomId);

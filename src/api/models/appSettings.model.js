@@ -33,6 +33,15 @@ const appSettingsSchema = new mongoose.Schema(
       secondReward: { type: Number, default: 300 },
       thirdReward: { type: Number, default: 150 },
     },
+    // Auto push "a game is starting" when a public room fills up
+    publicRoomPush: {
+      enabled: { type: Boolean, default: true },
+      minPlayers: { type: Number, default: 3 },
+      cooldownMinutes: { type: Number, default: 60 },
+      fromHour: { type: Number, default: 12 }, // Khartoum time
+      toHour: { type: Number, default: 24 },
+      audience: { type: String, enum: ["all", "new"], default: "all" },
+    },
     communityLinks: {
       enabled: { type: Boolean, default: false },
       whatsapp: {

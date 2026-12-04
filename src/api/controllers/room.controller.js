@@ -14,6 +14,7 @@ const { clearRematchTimer } = require("../game/rematch.game");
 const { withRoomLock } = require("../game/roomLock");
 const { PLAYER_POPULATE, pidOf } = require("../game/roomUtils");
 const { getActiveRooms, broadcastRoomsUpdate } = require("../game/roomsList");
+const { maybeNotifyGameForming } = require("../services/gameFormingPush.service");
 const {
   getPlayerSocketCount,
   getPlayerSockets,
@@ -184,6 +185,7 @@ const publicRoom = (io, socket, { roomId, isPublic } = {}) => {
       }
       socket.emit("roomUpdated", room);
       broadcastRoomsUpdate(io);
+      maybeNotifyGameForming(room);
     } catch (error) {
       console.error("Error updating room status:", error);
     }

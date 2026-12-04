@@ -68,6 +68,7 @@ exports.updateSettings = async (req, res) => {
       communityLinks,
       referral,
       weeklyLeaderboard,
+      publicRoomPush,
     } = req.body;
     const settings = await AppSettings.getSettings();
 
@@ -108,6 +109,18 @@ exports.updateSettings = async (req, res) => {
         if (typeof weeklyLeaderboard[key] === "number" && weeklyLeaderboard[key] >= 0)
           settings.weeklyLeaderboard[key] = Math.floor(weeklyLeaderboard[key]);
       }
+    }
+    if (publicRoomPush && typeof publicRoomPush === "object") {
+      const p = publicRoomPush;
+      const cfg = settings.publicRoomPush;
+      const int = (v, min, max) =>
+        typeof v === "number" && Number.isFinite(v) && v >= min && v <= max;
+      if (typeof p.enabled === "boolean") cfg.enabled = p.enabled;
+      if (int(p.minPlayers, 2, 20)) cfg.minPlayers = Math.floor(p.minPlayers);
+      if (int(p.cooldownMinutes, 0, 1440)) cfg.cooldownMinutes = Math.floor(p.cooldownMinutes);
+      if (int(p.fromHour, 0, 24)) cfg.fromHour = Math.floor(p.fromHour);
+      if (int(p.toHour, 0, 24)) cfg.toHour = Math.floor(p.toHour);
+      if (p.audience === "all" || p.audience === "new") cfg.audience = p.audience;
     }
     if (communityLinks && typeof communityLinks === "object") {
       if (typeof communityLinks.enabled === "boolean")

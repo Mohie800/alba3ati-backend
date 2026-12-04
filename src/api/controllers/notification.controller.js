@@ -139,11 +139,11 @@ exports.getNotifications = async (req, res) => {
     const limit = parseInt(req.query.limit) || 20;
     const skip = (page - 1) * limit;
 
-    // ?search=&type=broadcast|targeted|segment|contact_response&from=&to=
+    // ?search=&type=broadcast|targeted|segment|contact_response|game_forming&from=&to=
     const query = {};
     const rx = containsRegex(req.query.search);
     if (rx) query.$or = [{ title: rx }, { body: rx }];
-    if (["broadcast", "targeted", "segment", "contact_response"].includes(req.query.type)) {
+    if (["broadcast", "targeted", "segment", "contact_response", "game_forming"].includes(req.query.type)) {
       query.type = req.query.type;
     }
     const sent = dateRange(req.query.from, req.query.to);
@@ -177,8 +177,10 @@ exports.getUserNotifications = async (req, res) => {
   try {
     const { userId } = req.params;
 
+    // "Game starting" pushes go stale in minutes; keep them out of the inbox.
     const notifications = await Notification.find({
       recipients: userId,
+      type: { $ne: "game_forming" },
     })
       .sort({ sentAt: -1 })
       .limit(50)
