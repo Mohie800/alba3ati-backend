@@ -48,6 +48,10 @@ const appSettingsSchema = new mongoose.Schema(
         url: { type: String, default: "" },
         enabled: { type: Boolean, default: false },
       },
+      facebook: {
+        url: { type: String, default: "" },
+        enabled: { type: Boolean, default: false },
+      },
       telegram: {
         url: { type: String, default: "" },
         enabled: { type: Boolean, default: false },

@@ -125,7 +125,7 @@ exports.updateSettings = async (req, res) => {
     if (communityLinks && typeof communityLinks === "object") {
       if (typeof communityLinks.enabled === "boolean")
         settings.communityLinks.enabled = communityLinks.enabled;
-      for (const platform of ["whatsapp", "telegram", "discord"]) {
+      for (const platform of ["whatsapp", "facebook", "telegram", "discord"]) {
         if (communityLinks[platform]) {
           if (typeof communityLinks[platform].url === "string")
             settings.communityLinks[platform].url =
