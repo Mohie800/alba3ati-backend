@@ -36,3 +36,5 @@ Thumbs.db
 
 # MongoDB
 data/
+# Built content packs (scripts/build-hella-pack.js); published to the VPS separately
+hella-packs/

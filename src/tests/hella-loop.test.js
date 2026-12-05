@@ -1,0 +1,292 @@
+// Tests always run on the built-in placeholder map, never a locally built pack.
+process.env.HELLA_PACKS_DIR = require("path").join(__dirname, "no-such-packs");
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const H = require("../api/game/hella/shared");
+const R = require("../api/game/hella/rules.game");
+const { HellaSim } = require("../api/game/hella/sim.game");
+
+const L = H.placeholderLevel();
+
+function fakeSocket() {
+  const s = { sent: [] };
+  s.emit = (event, data) => s.sent.push({ event, data });
+  s.volatile = { emit: s.emit };
+  s.disconnect = () => {};
+  s.last = (event) => [...s.sent].reverse().find((m) => m.event === event)?.data;
+  return s;
+}
+
+const T0 = 1_000_000;
+
+// A walking match: players[i] = { userId, roleId, alive }. Returns sim + sockets by userId.
+function walkingMatch(defs, chores = []) {
+  const sim = new HellaSim("r1", { toRoom: () => {} });
+  sim.setMatch(
+    {
+      phase: "walk",
+      players: defs.map((d) => ({ userId: d.id, name: d.id, roleId: d.role, alive: d.alive !== false })),
+      chores,
+      progress: R.choreProgress(chores),
+    },
+    T0,
+  );
+  sim.beginWalk(T0 + 180000, T0);
+  const sockets = {};
+  for (const d of defs) {
+    sockets[d.id] = fakeSocket();
+    sim.join(sockets[d.id], { userId: d.id, name: d.id }, T0);
+  }
+  sim.stop();
+  return { sim, sockets, p: (id) => sim.players.get(id) };
+}
+
+const put = (p, x, y) => {
+  p.x = x;
+  p.y = y;
+};
+
+test("the placeholder level passes the map checks", () => {
+  assert.deepEqual(H.checkLevel(L), []);
+  const souq = H.posOf(H.stationById(L, "souq"));
+  assert.equal(H.zoneAt(L, souq.x, souq.y), "السوق");
+  assert.equal(H.zoneAt(L, 20 * H.TILE, 20 * H.TILE), "بيوت الجالوص");
+});
+
+test("map contract: broken maps are refused with a reason", () => {
+  const good = H.buildPlaceholderMap();
+  const without = (pred) => ({ ...good, layers: good.layers.map((l) => (l.name === "places" ? { ...l, objects: l.objects.filter((o) => !pred(o)) } : l)) });
+  assert.throws(() => H.levelFromTiled(without((o) => o.class === "drum")), /drum/);
+  assert.throws(() => H.levelFromTiled(without((o) => o.class === "station")), /stations/);
+  assert.throws(() => H.levelFromTiled({ ...good, tilewidth: 16 }), /32/);
+  assert.throws(() => H.levelFromTiled({ ...good, layers: good.layers.filter((l) => l.name !== "walls") }), /walls/);
+  // A station walled in is caught by checkLevel.
+  const walls = good.layers.find((l) => l.name === "walls").data.slice();
+  const mill = H.stationById(L, "mill");
+  for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) if (Math.abs(dx) === 2 || Math.abs(dy) === 2) walls[(mill.ty + dy) * H.MAP_W + mill.tx + dx] = 3;
+  const boxed = H.levelFromTiled({ ...good, layers: good.layers.map((l) => (l.name === "walls" ? { ...l, data: walls } : l)) });
+  assert.ok(H.checkLevel(boxed).some((e) => e.includes("mill")));
+});
+
+test("Ba3ati count follows player count; chores are 3 each, Ba3ati's fake", () => {
+  const ids = (n) => Array.from({ length: n }, (_, i) => `u${i}`);
+  for (const [n, k] of [[6, 1], [7, 1], [8, 2], [11, 2], [12, 3], [15, 3]]) {
+    const roles = R.dealHellaRoles(ids(n));
+    assert.equal(Object.values(roles).filter((r) => r === R.BA3ATI).length, k, `${n} players`);
+    const chores = R.dealChores(roles, L.stations);
+    assert.equal(chores.length, n * R.CHORES_PER_PLAYER);
+    assert.equal(R.choreProgress(chores).total, (n - k) * R.CHORES_PER_PLAYER);
+    for (const c of chores) assert.equal(c.fake, roles[c.player] === R.BA3ATI);
+    // no duplicate station in one player's list
+    for (const id of ids(n)) {
+      const mine = chores.filter((c) => c.player === id).map((c) => c.station);
+      assert.equal(new Set(mine).size, mine.length);
+    }
+  }
+});
+
+test("chore win counts real chores only", () => {
+  const chores = [
+    { player: "a", station: "mill", done: true, fake: false },
+    { player: "b", station: "mill", done: false, fake: true },
+  ];
+  assert.ok(R.choresComplete(chores));
+  assert.ok(!R.choresComplete([{ player: "a", station: "mill", done: false, fake: false }]));
+  assert.ok(!R.choresComplete([]));
+});
+
+test("kill: grace period, range, cooldown, no team kills", () => {
+  const { sim, sockets, p } = walkingMatch([
+    { id: "k", role: "1" },
+    { id: "k2", role: "1" },
+    { id: "v", role: R.HELLA_VILLAGER },
+  ]);
+  put(p("k"), 1000, 800);
+  put(p("v"), 1000 + H.TILE, 800);
+  put(p("k2"), 1000, 800 + H.TILE);
+
+  assert.equal(sim.checkKill("k", p("v").idx, T0 + 1000).reason, "cooldown");
+  const t = T0 + H.KILL_GRACE_MS;
+  assert.equal(sim.checkKill("k", p("k2").idx, t).reason, "bad_target");
+  assert.equal(sim.checkKill("v", p("k").idx, t).reason, "not_allowed");
+
+  put(p("v"), 1000 + 2 * H.TILE, 800);
+  assert.equal(sim.checkKill("k", p("v").idx, t).reason, "too_far");
+  put(p("v"), 1000 + H.TILE, 800);
+
+  const ok = sim.checkKill("k", p("v").idx, t);
+  assert.ok(ok.ok);
+  sim.applyKill(ok.killer, ok.victim, t);
+  assert.equal(p("v").alive, false);
+  assert.ok(sockets.v.last("died"));
+  assert.equal(sim.checkKill("k", p("v").idx, t + H.KILL_COOLDOWN_MS).reason, "bad_target");
+  assert.equal(p("k").killReadyAt, t + H.KILL_COOLDOWN_MS);
+});
+
+test("partners are told to Ba3ati only", () => {
+  const { sockets, p } = walkingMatch([
+    { id: "k", role: "1" },
+    { id: "k2", role: "1" },
+    { id: "v", role: R.HELLA_VILLAGER },
+  ]);
+  assert.deepEqual(sockets.k.last("match").partners, [p("k2").idx]);
+  assert.equal(sockets.k.last("match").role, "ba3ati");
+  assert.deepEqual(sockets.v.last("match").partners, []);
+  assert.equal(sockets.v.last("match").killReadyAt, null);
+});
+
+test("the living never see ghosts; ghosts see everyone; bodies show to all in view", () => {
+  const { sim, sockets, p } = walkingMatch([
+    { id: "k", role: "1" },
+    { id: "v", role: R.HELLA_VILLAGER },
+    { id: "w", role: R.HELLA_VILLAGER },
+  ]);
+  for (const id of ["k", "v", "w"]) put(p(id), 1000 + p(id).idx * 20, 800);
+  const ok = sim.checkKill("k", p("v").idx, T0 + H.KILL_GRACE_MS);
+  sim.applyKill(ok.killer, ok.victim, T0 + H.KILL_GRACE_MS);
+
+  sim.tick(T0 + 30000);
+  const wSnap = sockets.w.last("snap");
+  assert.deepEqual(wSnap.p.map((e) => e[0]), [p("k").idx]);
+  assert.deepEqual(wSnap.b.map((e) => e[0]), [p("v").idx]);
+  const ghostSnap = sockets.v.last("snap");
+  assert.deepEqual(ghostSnap.p.map((e) => e[0]).sort(), [p("k").idx, p("w").idx].sort());
+  assert.ok(ghostSnap.p.every((e) => e.length === 3), "living entries have no ghost flag");
+});
+
+test("report needs a body in range; the drum needs the ديوان", () => {
+  const { sim, p } = walkingMatch([
+    { id: "k", role: "1" },
+    { id: "v", role: R.HELLA_VILLAGER },
+    { id: "w", role: R.HELLA_VILLAGER },
+  ]);
+  put(p("k"), 300, 300);
+  put(p("v"), 310, 300);
+  put(p("w"), 300 + 6 * H.TILE, 300);
+  const ok = sim.checkKill("k", p("v").idx, T0 + H.KILL_GRACE_MS);
+  sim.applyKill(ok.killer, ok.victim);
+  assert.equal(sim.bodyNear("w"), null);
+  put(p("w"), 310 + H.TILE, 300);
+  assert.equal(sim.bodyNear("w").victimId, "v");
+  assert.equal(sim.bodyNear("v"), null, "ghosts can't report");
+
+  const drum = H.posOf(L.drum);
+  assert.ok(!sim.nearDrum("w"));
+  put(p("w"), drum.x + H.TILE, drum.y);
+  assert.ok(sim.nearDrum("w"));
+  sim.freeze("meeting");
+  assert.ok(!sim.nearDrum("w"), "only during the walk");
+});
+
+test("a chore needs the full hold at the station; walking away drops it", () => {
+  const chores = [{ player: "v", station: "mill", done: false, fake: false }];
+  const { sim, sockets, p } = walkingMatch(
+    [
+      { id: "k", role: "1" },
+      { id: "v", role: R.HELLA_VILLAGER },
+    ],
+    chores,
+  );
+  const mill = H.posOf(H.stationById(L, "mill"));
+  assert.ok(!sim.choreStart("v", "mill", T0), "too far");
+  assert.ok(!sim.choreStart("v", "souq", T0), "not assigned");
+  put(p("v"), mill.x, mill.y);
+  assert.ok(sim.choreStart("v", "mill", T0));
+  assert.ok(!sim.choreReady("v", "mill", T0 + 1000));
+  assert.ok(sim.choreReady("v", "mill", T0 + H.CHORE_HOLD_MS));
+
+  sim.choreStart("v", "mill", T0);
+  p("v").lastAt = T0;
+  p("v").seq = 0;
+  sim.input(sockets.v, { x: mill.x, y: mill.y + 3 * H.TILE, seq: 1 }, T0 + 1000);
+  if (p("v").y === mill.y + 3 * H.TILE) {
+    assert.ok(!sim.choreReady("v", "mill", T0 + H.CHORE_HOLD_MS), "walked away");
+  }
+  sim.markChoreDone("v", "mill");
+  assert.ok(!sim.choreStart("v", "mill", T0), "already done");
+});
+
+test("nobody moves outside the walk; non-match users can't join a match", () => {
+  const { sim, sockets, p } = walkingMatch([
+    { id: "k", role: "1" },
+    { id: "v", role: R.HELLA_VILLAGER },
+  ]);
+  sim.freeze("discussion");
+  const before = { x: p("v").x, y: p("v").y };
+  assert.equal(sim.input(sockets.v, { x: before.x + 5, y: before.y, seq: 9 }, T0 + 500), false);
+  assert.deepEqual({ x: p("v").x, y: p("v").y }, before);
+  assert.equal(sim.join(fakeSocket(), { userId: "stranger", name: "x" }), null);
+
+  // A dropped socket keeps the player's spot during a match.
+  sim.leave(sockets.v);
+  assert.ok(sim.players.has("v"));
+  sim.endMatch();
+  assert.equal(sim.match, null);
+});
+
+test("special roles: الكاشف from 6 players, العمدة from 7", () => {
+  const count = (n, role) => Object.values(R.dealHellaRoles([...Array(n).keys()].map(String))).filter((r) => r === role).length;
+  assert.equal(count(6, R.KASHIF), 1);
+  assert.equal(count(6, R.OMDA), 0);
+  assert.equal(count(7, R.OMDA), 1);
+  assert.equal(count(15, R.KASHIF), 1);
+  assert.equal(count(15, R.BA3ATI), 3);
+});
+
+test("العمدة's shield: once per game, next to him; the next kill fails and uses it up", () => {
+  const { sim, sockets, p } = walkingMatch([
+    { id: "b", role: R.BA3ATI },
+    { id: "o", role: R.OMDA },
+    { id: "v", role: R.HELLA_VILLAGER },
+    { id: "w", role: R.HELLA_VILLAGER },
+  ]);
+  put(p("o"), 300, 300);
+  put(p("v"), 300 + H.TILE * 3, 300);
+  assert.equal(sim.checkShield("o", p("v").idx).reason, "too_far");
+  put(p("v"), 300 + H.TILE, 300);
+  assert.equal(sim.checkShield("o", p("o").idx).reason, "bad_target", "not himself");
+  assert.equal(sim.checkShield("w", p("v").idx).reason, "not_allowed", "only العمدة");
+  const ok = sim.checkShield("o", p("v").idx);
+  assert.ok(ok.ok);
+  sim.applyShield(ok.omda, ok.target, T0);
+  assert.equal(sockets.o.last("match").role, "omda");
+  assert.equal(sockets.o.last("match").shieldUsed, true);
+  assert.equal(sim.checkShield("o", p("w").idx).reason, "used");
+
+  const later = T0 + H.KILL_GRACE_MS + 1;
+  put(p("b"), 300 + H.TILE * 2, 300);
+  const k = sim.checkKill("b", p("v").idx, later);
+  assert.ok(k.ok && k.shielded);
+  sim.applyShieldBlock(k.killer, k.victim, later);
+  assert.ok(p("v").alive);
+  assert.equal(sim.checkKill("b", p("v").idx, later + 1).reason, "cooldown");
+  const again = sim.checkKill("b", p("v").idx, later + H.KILL_COOLDOWN_MS);
+  assert.ok(again.ok && !again.shielded, "the shield is gone");
+});
+
+test("الكاشف alone sees fresh Ba3ati footprints, for 10 s", () => {
+  const { sim, sockets, p } = walkingMatch([
+    { id: "b", role: R.BA3ATI },
+    { id: "k", role: R.KASHIF },
+    { id: "v", role: R.HELLA_VILLAGER },
+  ]);
+  const b = p("b");
+  put(p("k"), b.x, b.y);
+  put(p("v"), b.x, b.y);
+  let seq = 0;
+  let { x, y } = b;
+  for (let i = 1; i <= 6; i++) {
+    x += 10;
+    assert.ok(sim.input(sockets.b, { x, y, seq: ++seq }, T0 + i * 100), `step ${i}`);
+  }
+  // Villagers walk without leaving prints.
+  sim.input(sockets.v, { x: p("v").x - 10, y: p("v").y, seq: 1 }, T0 + 100);
+  sim.tick(T0 + 700);
+  const f = sockets.k.last("snap").f;
+  assert.equal(f.length, 3, "10 px steps: a print at 20, 40 and 60 px");
+  assert.equal(f[0][3], 0, "facing east");
+  assert.equal(sockets.v.last("snap").f, undefined);
+  assert.equal(sockets.b.last("snap").f, undefined);
+  sim.tick(T0 + 600 + H.FOOTPRINT_MS + 1);
+  assert.equal(sockets.k.last("snap").f, undefined, "faded");
+});

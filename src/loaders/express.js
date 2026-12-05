@@ -45,6 +45,27 @@ module.exports = (app) => {
     }),
   );
 
+  // الحلة content packs: versioned files never change; manifest.json is re-checked every time.
+  if (config.hellaEnabled) {
+    app.use(
+      "/hella-packs",
+      (req, res, next) => {
+        res.set("Cross-Origin-Resource-Policy", "cross-origin");
+        // The game WebView loads these from a file:// page.
+        res.set("Access-Control-Allow-Origin", "*");
+        next();
+      },
+      express.static(config.hellaPacksDir, {
+        maxAge: "365d",
+        immutable: true,
+        dotfiles: "ignore",
+        setHeaders: (res, file) => {
+          if (path.basename(file) === "manifest.json") res.set("Cache-Control", "no-cache");
+        },
+      }),
+    );
+  }
+
   // Health check endpoint
   app.get("/health", (req, res) => res.sendStatus(200));
 };

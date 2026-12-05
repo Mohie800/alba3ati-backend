@@ -1,0 +1,147 @@
+const config = require("../../../config/config");
+const Room = require("../../models/room.model");
+const { roomEvents } = require("../../models/room.model");
+const User = require("../../models/user.model");
+const { withRoomLock } = require("../roomLock");
+const { PLAYER_POPULATE } = require("../roomUtils");
+const { issueTicket, consumeTicket } = require("./ticket.game");
+const { getSim, dropSimIfEmpty, dropSim } = require("./sim.game");
+const phases = require("./phases.game");
+const { currentPackVersion } = require("./level.game");
+const readiness = require("./readiness.game");
+const actions = require("./actions.game");
+
+const NSP = "/hella";
+
+// Builds that know الحلة say so in the main socket's auth; older ones would crash on its phases.
+const hellaCapable = (socket) => String(socket.handshake?.auth?.hella || "") === "1";
+
+function initHella(io) {
+  if (!config.hellaEnabled) return;
+  const nsp = io.of(NSP);
+  const emitterFor = (roomId) => ({ toRoom: (event, data) => nsp.to(roomId).emit(event, data) });
+  phases.setSimFactory((roomId) => getSim(roomId, emitterFor));
+  roomEvents.on("statusChanged", (roomId, status) => {
+    if (status === "ended") {
+      dropSim(roomId);
+      readiness.clear(roomId);
+    }
+  });
+
+  nsp.use((socket, next) => {
+    const auth = socket.handshake.auth || {};
+    let who = consumeTicket(auth.ticket);
+    // Local load tests only: bots join a room without a main-socket seat.
+    if (!who && config.hellaDevBots && auth.devBot && auth.roomId) {
+      who = { userId: `bot-${auth.devBot}`, roomId: String(auth.roomId), name: String(auth.name || "bot") };
+    }
+    if (!who) return next(new Error("BAD_TICKET"));
+    socket.data.hella = who;
+    next();
+  });
+
+  nsp.on("connection", async (socket) => {
+    const who = socket.data.hella;
+    const sim = getSim(who.roomId, emitterFor);
+    try {
+      await phases.ensureMatch(sim, who.roomId);
+    } catch (err) {
+      console.error("[hella] ensureMatch failed:", err);
+    }
+    if (!socket.connected) return;
+    socket.join(who.roomId);
+    if (!sim.join(socket, who)) {
+      socket.emit("rejected", { reason: "not_in_match" });
+      socket.disconnect(true);
+      return;
+    }
+
+    socket.on("input", (msg) => sim.input(socket, msg));
+    const on = (event, fn) =>
+      socket.on(event, (msg, ack) => {
+        Promise.resolve(fn(io, sim, who, msg, ack)).catch((err) =>
+          console.error(`[hella] ${event} failed:`, err),
+        );
+      });
+    on("kill", actions.kill);
+    on("report", actions.report);
+    on("drum", actions.drum);
+    on("shield", actions.shield);
+    on("choreStart", actions.choreStart);
+    on("choreDone", actions.choreDone);
+
+    socket.on("disconnect", () => {
+      sim.leave(socket);
+      dropSimIfEmpty(who.roomId);
+    });
+  });
+}
+
+/** Main-namespace handlers: /hella tickets, pack readiness, and the host picking the mode. */
+function registerMainHandlers(io, socket) {
+  // The client finished downloading (and verifying) a content pack.
+  socket.on("hellaReady", (arg, ack) => {
+    const reply = typeof ack === "function" ? ack : () => {};
+    const roomId = socket.gameRoomId;
+    if (!config.hellaEnabled || !roomId || !socket.playerId) return reply({ ok: false, reason: "not_seated" });
+    const current = currentPackVersion();
+    if (Number(arg && arg.packVersion) !== current) return reply({ ok: false, reason: "stale", packVersion: current });
+    readiness.set(roomId, socket.playerId, current);
+    readiness.broadcast(io, roomId);
+    reply({ ok: true });
+  });
+
+  socket.on("hellaTicket", async (_arg, ack) => {
+    if (typeof ack !== "function") return;
+    if (!config.hellaEnabled) return ack({ ok: false, reason: "disabled" });
+    if (!socket.gameRoomId || !socket.playerId || socket.isSpectator) {
+      return ack({ ok: false, reason: "not_seated" });
+    }
+    try {
+      const user = await User.findById(socket.playerId).select("name").lean();
+      const ticket = issueTicket({
+        userId: socket.playerId,
+        roomId: socket.gameRoomId,
+        name: user?.name || "",
+      });
+      ack({ ok: true, ticket, roomId: socket.gameRoomId, userId: socket.playerId });
+    } catch (err) {
+      console.error("[hellaTicket] error:", err);
+      ack({ ok: false, reason: "error" });
+    }
+  });
+
+  socket.on("hellaSetMode", (arg, ack) => {
+    const reply = typeof ack === "function" ? ack : () => {};
+    const mode = arg && arg.mode;
+    const roomId = socket.gameRoomId;
+    if (!config.hellaEnabled) return reply({ ok: false, reason: "disabled" });
+    if (!roomId || !["classic", "hella"].includes(mode)) return reply({ ok: false, reason: "invalid" });
+    return withRoomLock(roomId, async () => {
+      const room = await Room.findOne({ roomId });
+      if (!room || room.status !== "waiting" || room.host !== socket.playerId) {
+        return reply({ ok: false, reason: "not_allowed" });
+      }
+      if (mode === "hella") {
+        // Single-process server: the main namespace's sockets are all local.
+        for (const s of io.of("/").sockets.values()) {
+          if (s.gameRoomId === roomId && !s.isSpectator && !hellaCapable(s)) {
+            return reply({ ok: false, reason: "old_app" });
+          }
+        }
+      }
+      room.mode = mode;
+      await room.save();
+      await room.populate(PLAYER_POPULATE);
+      io.to(roomId).emit("roomUpdated", { room });
+      if (mode === "hella") readiness.modeSet(roomId);
+      readiness.broadcast(io, roomId);
+      reply({ ok: true });
+    }).catch((err) => {
+      console.error("[hellaSetMode] error:", err);
+      reply({ ok: false, reason: "error" });
+    });
+  });
+}
+
+module.exports = { initHella, registerMainHandlers, hellaCapable, NSP };

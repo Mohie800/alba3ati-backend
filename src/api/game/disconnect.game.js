@@ -95,6 +95,8 @@ const resolvePhaseIfReady = async (io, room) => {
   } else if (room.gamePhase === "discussion") {
     const { maybeEndDiscussion } = require("./skipDiscussion.game");
     await maybeEndDiscussion(io, room);
+  } else if (room.mode === "hella" && (room.gamePhase === "walk" || room.gamePhase === "meeting")) {
+    await require("./hella/phases.game").afterLeave(io, room);
   }
 };
 

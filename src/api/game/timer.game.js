@@ -31,6 +31,13 @@ const PHASES = {
   voteResults: {
     run: (io, roomId) => require("./results.game").nightResults(io, roomId, true),
   },
+  // الحلة only
+  walk: {
+    run: (io, roomId) => require("./hella/phases.game").walkEnds(io, roomId),
+  },
+  meeting: {
+    run: (io, roomId) => require("./hella/phases.game").meetingEnds(io, roomId),
+  },
   rematch: {
     tickEvent: "rematchTick",
     run: (io, roomId) => require("./rematch.game").rematchTimeout(io, roomId),

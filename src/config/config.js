@@ -37,5 +37,12 @@ module.exports = {
   // RoomServiceClient (admin voice monitoring). Clients connect over wss://.
   livekitUrl: process.env.LIVEKIT_URL || "https://livekit.mohyeldeen.dev",
   googleClientId: process.env.GOOGLE_CLIENT_ID,
+  // الحلة walk mode: on in development, off in production unless HELLA_ENABLED=1.
+  hellaEnabled: process.env.HELLA_ENABLED
+    ? process.env.HELLA_ENABLED === "1"
+    : process.env.NODE_ENV !== "production",
+  hellaDevBots: process.env.NODE_ENV !== "production" && process.env.HELLA_DEV_BOTS === "1",
+  // Built content packs (scripts/build-hella-pack.js), served at /hella-packs.
+  hellaPacksDir: process.env.HELLA_PACKS_DIR || require("path").join(process.cwd(), "hella-packs"),
   googleClientIds: parseGoogleClientIds(),
 };

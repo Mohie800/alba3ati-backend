@@ -9,7 +9,8 @@ function didPlayerWin(roleId, gameResult) {
   if (gameResult === "0") return "draw";
   if (roleId === "1" && gameResult === "1") return "win";
   if (roleId === "7" && gameResult === "1") return "win";
-  if (["2", "3", "4", "6", "8", "9"].includes(roleId) && gameResult === "2")
+  // "10" is the hella-only villager (أهل الحلة).
+  if (["2", "3", "4", "6", "8", "9", "10"].includes(roleId) && gameResult === "2")
     return "win";
   if (roleId === "5" && gameResult === "3") return "win";
   return "loss";
@@ -50,9 +51,9 @@ async function updatePlayerStats(room, gameResult) {
         inc["stats.gamesDraw"] = 1;
       }
 
-      // Coin rewards: skip players who left mid-game
+      // Coin rewards: skip players who left mid-game. الحلة pays no coins for now.
       let earned = 0;
-      if (!p.leftMidGame) {
+      if (!p.leftMidGame && room.mode !== "hella") {
         earned = outcome === "win" ? gameWinCoins : gameCompleteCoins;
         inc.coins = earned;
       }

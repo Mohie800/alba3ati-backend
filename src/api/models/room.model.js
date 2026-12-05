@@ -34,6 +34,28 @@ const RoomSchema = new mongoose.Schema(
     votesVisible: { type: Boolean, default: false },
     deadChat: { type: Boolean, default: false },
     gamePhase: { type: String, default: "lobby" },
+    mode: { type: String, enum: ["classic", "hella"], default: "classic" },
+    // الحلة match state. Positions are never stored (in memory in the sim).
+    hella: {
+      // Private: who has which chore (Ba3ati get fake ones) and where bodies lie.
+      chores: [{ _id: false, player: String, station: String, done: Boolean, fake: Boolean }],
+      bodies: [{ _id: false, player: String, x: Number, y: Number, zone: String, at: Date }],
+      drumUsedBy: [{ type: String }],
+      // العمدة's shield: who used theirs, and who is shielded now (both secret: stripped in toJSON).
+      shieldUsedBy: [{ type: String }],
+      shields: [{ type: String }],
+      walkStartedAt: { type: Date, default: null },
+      // Content pack this game runs on (0 = built-in placeholder map).
+      packVersion: { type: Number, default: 0 },
+      // Public header of the current meeting.
+      meeting: {
+        reason: { type: String, default: null }, // body | drum | dawn | restart
+        by: { type: String, default: null },
+        found: { type: String, default: null },
+        zone: { type: String, default: null },
+        victims: [{ type: String }],
+      },
+    },
     // When the current timed phase ends; null for phases that wait on players.
     phaseEndsAt: { type: Date, default: null },
     gameResult: { type: String, default: null },
@@ -108,6 +130,11 @@ RoomSchema.index({ "players.player": 1, status: 1 });
 RoomSchema.set("toJSON", {
   transform(doc, ret) {
     if (Array.isArray(ret.players)) ret.players = ret.players.filter((p) => p.player);
+    if (ret.hella) {
+      const { chores, bodies, shields, shieldUsedBy, ...pub } = ret.hella;
+      const real = (chores || []).filter((c) => !c.fake);
+      ret.hella = { ...pub, progress: { done: real.filter((c) => c.done).length, total: real.length } };
+    }
     return ret;
   },
 });

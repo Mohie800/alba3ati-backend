@@ -58,6 +58,7 @@ const {
   startGraceSweep,
 } = require("../api/game/disconnect.game");
 const initChat = require("../api/services/chat.service");
+const { initHella, registerMainHandlers, hellaCapable } = require("../api/game/hella/namespace.game");
 const AppSettings = require("../api/models/appSettings.model");
 const {
   findOrCreateQuickPlayRoom,
@@ -165,6 +166,7 @@ module.exports = (server) => {
 
   // Initialize chat namespace
   initChat(io);
+  initHella(io);
 
   // Rooms from a previous run are resumed by recoverActiveRooms (app.js),
   // which runs before the server accepts connections.
@@ -286,6 +288,11 @@ module.exports = (server) => {
 
     if (findPlayer(room, playerId)) {
       await rejoinSeat(socket, room, playerId);
+      return;
+    }
+
+    if (room.mode === "hella" && !hellaCapable(socket)) {
+      socket.emit("joinError", { message: "حدّث التطبيق عشان تلعب الحلة" });
       return;
     }
 
@@ -418,6 +425,7 @@ module.exports = (server) => {
 
     //public room
     socket.on("publicRoom", (arg) => publicRoom(io, socket, arg));
+    registerMainHandlers(io, socket);
 
     socket.on("joinRoom", async (payload) => {
       const { roomId, player } = payload || {};
@@ -467,6 +475,10 @@ module.exports = (server) => {
           }
           if (room.status !== "playing") {
             socket.emit("spectateError", { code: "ROOM_NOT_PLAYING" });
+            return;
+          }
+          if (room.mode === "hella" && !hellaCapable(socket)) {
+            socket.emit("joinError", { message: "حدّث التطبيق عشان تلعب الحلة" });
             return;
           }
 

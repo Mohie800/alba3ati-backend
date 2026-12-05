@@ -7,12 +7,15 @@ const { roomToState } = require("./engine/adapter");
 const { broadcastRoomsUpdate } = require("./roomsList");
 const { setPhase } = require("./timer.game");
 
-exports.startGame = async (io, socket, { roomId }) => {
+exports.startGame = async (io, socket, { roomId, force }) => {
   try {
     const room = await Room.findOne({ roomId });
     if (!room) return;
     // A repeated start (double tap) must not reset a game already running.
     if (room.status !== "waiting") return;
+    if (room.mode === "hella") {
+      return require("./hella/phases.game").startHellaGame(io, socket, roomId, force === true);
+    }
     if (
       room.players.length <= 4 &&
       room.host.toString() !== "69c9ab1a6631e3885a13ed49"

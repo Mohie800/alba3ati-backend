@@ -1,0 +1,452 @@
+const H = require("./shared");
+const { currentLevel, levelFor } = require("./level.game");
+const { isBa3atiTeam } = require("../engine/rules");
+const { OMDA, KASHIF } = require("./rules.game");
+
+// Positions, bodies, cooldowns and chore timers live only in memory: never in
+// Mongo, never under withRoomLock. A restart turns the walk into a meeting.
+const MAX_INPUTS_PER_SEC = 30;
+const CHORE_SLACK_MS = 300;
+
+class HellaSim {
+  constructor(roomId, emitter) {
+    this.roomId = roomId;
+    this.emitter = emitter; // { toRoom(event, data) }
+    this.players = new Map(); // userId -> player
+    this.nextIdx = 0;
+    this.timer = null;
+    // null: free walking (lobby, dev bots). Otherwise { phase, endsAt, progress }.
+    this.match = null;
+    this.bodies = new Map(); // victim userId -> { idx, x, y }
+    this.shields = new Set(); // shielded userIds (mirror of room.hella.shields)
+    this.footprints = []; // Ba3ati steps, oldest first: { x, y, a, at }
+    this.level = currentLevel();
+  }
+
+  get size() {
+    return this.players.size;
+  }
+
+  get connected() {
+    let n = 0;
+    for (const p of this.players.values()) if (p.socket) n++;
+    return n;
+  }
+
+  newPlayer(userId, name, now) {
+    const idx = this.nextIdx++;
+    const spawn = H.spawnPoint(this.level, idx);
+    const p = {
+      idx,
+      userId,
+      name,
+      x: spawn.x,
+      y: spawn.y,
+      seq: 0,
+      budget: (H.SPEED * H.MAX_BANKED_MS) / 1000,
+      lastAt: now,
+      socket: null,
+      inputWindowStart: now,
+      inputCount: 0,
+      roleId: null,
+      alive: true,
+      chores: [],
+      killReadyAt: 0,
+      chore: null, // { station, at } while holding a chore
+      shieldUsed: false,
+      lastPrint: null,
+    };
+    this.players.set(userId, p);
+    return p;
+  }
+
+  /** Returns the player, or null if this user isn't part of the running match. */
+  join(socket, { userId, name }, now = Date.now()) {
+    let p = this.players.get(userId);
+    if (!p) {
+      if (this.match) return null;
+      p = this.newPlayer(userId, name, now);
+    }
+    const old = p.socket;
+    p.socket = socket;
+    if (old && old !== socket) old.disconnect(true);
+    p.seq = 0;
+    socket.emit("welcome", {
+      you: p.idx,
+      x: p.x,
+      y: p.y,
+      tickMs: H.TICK_MS,
+      packVersion: this.level.packVersion || 0,
+      now,
+    });
+    if (this.match) this.sendMatch(p, now);
+    this.emitRoster();
+    this.start();
+    return p;
+  }
+
+  leave(socket) {
+    const p = this.playerBySocket(socket);
+    if (!p) return;
+    p.socket = null;
+    p.chore = null;
+    // Match players keep their spot (they can come back and can still be found); free walkers go.
+    if (!this.match) {
+      this.players.delete(p.userId);
+      this.emitRoster();
+    }
+    if (this.connected === 0) this.stop();
+  }
+
+  // ---- match lifecycle (called by phases.game.js) ----
+
+  /** info: { phase, endsAt, packVersion, players: [{ userId, name, roleId, alive }], chores, progress } */
+  setMatch(info, now = Date.now()) {
+    if (info.packVersion !== undefined) this.level = levelFor(info.packVersion);
+    const ids = new Set(info.players.map((m) => m.userId));
+    for (const [userId, p] of this.players) {
+      if (!ids.has(userId)) {
+        p.socket?.disconnect(true);
+        this.players.delete(userId);
+      }
+    }
+    for (const m of info.players) {
+      const p = this.players.get(m.userId) || this.newPlayer(m.userId, m.name, now);
+      p.name = m.name || p.name;
+      p.roleId = m.roleId;
+      p.alive = m.alive;
+      p.shieldUsed = (info.shieldUsedBy || []).includes(m.userId);
+      p.chores = (info.chores || [])
+        .filter((c) => c.player === m.userId)
+        .map((c) => ({ station: c.station, done: !!c.done }));
+    }
+    this.shields = new Set(info.shields || []);
+    this.match = { phase: info.phase, endsAt: info.endsAt || null, progress: info.progress };
+    this.emitRoster();
+  }
+
+  beginWalk(endsAt, now = Date.now()) {
+    if (!this.match) return;
+    this.match.phase = "walk";
+    this.match.endsAt = endsAt;
+    this.bodies.clear();
+    this.footprints = [];
+    let ring = 0;
+    for (const p of this.players.values()) {
+      const spawn = H.spawnPoint(this.level, ring++);
+      p.x = spawn.x;
+      p.y = spawn.y;
+      p.budget = (H.SPEED * H.MAX_BANKED_MS) / 1000;
+      p.lastAt = now;
+      p.chore = null;
+      p.lastPrint = null;
+      p.killReadyAt = now + H.KILL_GRACE_MS;
+      if (p.socket) {
+        p.socket.emit("teleport", { x: p.x, y: p.y });
+        this.sendMatch(p, now);
+      }
+    }
+    this.start();
+  }
+
+  /** Meeting, discussion, voting: nobody moves until the next walk. */
+  freeze(phase, endsAt = null) {
+    if (!this.match) return;
+    this.match.phase = phase;
+    this.match.endsAt = endsAt;
+    this.footprints = [];
+    for (const p of this.players.values()) p.chore = null;
+    this.emitter.toRoom("phase", { phase, endsAt });
+  }
+
+  endMatch() {
+    this.match = null;
+    this.level = currentLevel();
+    this.bodies.clear();
+    this.shields.clear();
+    this.footprints = [];
+    for (const p of this.players.values()) {
+      p.roleId = null;
+      p.shieldUsed = false;
+      p.alive = true;
+      p.chores = [];
+      p.chore = null;
+    }
+    this.emitter.toRoom("phase", { phase: "over", endsAt: null });
+  }
+
+  sendMatch(p, now = Date.now()) {
+    if (!this.match) return;
+    const ba3ati = isBa3atiTeam(p.roleId);
+    p.socket?.emit("match", {
+      phase: this.match.phase,
+      endsAt: this.match.endsAt,
+      role: roleName(p.roleId),
+      shieldUsed: p.roleId === OMDA ? p.shieldUsed : undefined,
+      alive: p.alive,
+      partners: ba3ati
+        ? [...this.players.values()].filter((o) => o !== p && isBa3atiTeam(o.roleId)).map((o) => o.idx)
+        : [],
+      chores: p.chores,
+      progress: this.match.progress,
+      killReadyAt: ba3ati ? p.killReadyAt : null,
+      now,
+    });
+  }
+
+  setProgress(progress) {
+    if (!this.match) return;
+    this.match.progress = progress;
+    this.emitter.toRoom("progress", progress);
+  }
+
+  /** Death outside a kill (voted out, left the game): becomes a ghost, no body. */
+  markDead(userId) {
+    const p = this.players.get(userId);
+    if (!p || !p.alive) return;
+    p.alive = false;
+    p.chore = null;
+    if (this.match) this.sendMatch(p);
+  }
+
+  // ---- action checks (pure reads of memory; the caller writes Mongo, then applies) ----
+
+  walking() {
+    return this.match?.phase === "walk";
+  }
+
+  checkKill(killerId, targetIdx, now = Date.now()) {
+    const k = this.players.get(killerId);
+    if (!this.walking() || !k || !k.alive || !isBa3atiTeam(k.roleId)) return { ok: false, reason: "not_allowed" };
+    if (now < k.killReadyAt) return { ok: false, reason: "cooldown", readyAt: k.killReadyAt };
+    const v = this.byIdx(targetIdx);
+    if (!v || !v.alive || isBa3atiTeam(v.roleId)) return { ok: false, reason: "bad_target" };
+    if (!H.withinTiles(k, v, H.KILL_RANGE_TILES)) return { ok: false, reason: "too_far" };
+    return { ok: true, killer: k, victim: v, shielded: this.shields.has(v.userId) };
+  }
+
+  /** The kill hit a shield: it's used up, and the Ba3ati's cooldown runs as if they'd killed. */
+  applyShieldBlock(killer, victim, now = Date.now()) {
+    this.shields.delete(victim.userId);
+    killer.killReadyAt = now + H.KILL_COOLDOWN_MS;
+    this.sendMatch(killer, now);
+  }
+
+  checkShield(omdaId, targetIdx) {
+    const o = this.players.get(omdaId);
+    if (!this.walking() || !o || !o.alive || o.roleId !== OMDA) return { ok: false, reason: "not_allowed" };
+    if (o.shieldUsed) return { ok: false, reason: "used" };
+    const t = this.byIdx(targetIdx);
+    if (!t || t === o || !t.alive) return { ok: false, reason: "bad_target" };
+    if (!H.withinTiles(o, t, H.SHIELD_RANGE_TILES)) return { ok: false, reason: "too_far" };
+    return { ok: true, omda: o, target: t };
+  }
+
+  applyShield(omda, target, now = Date.now()) {
+    omda.shieldUsed = true;
+    this.shields.add(target.userId);
+    this.sendMatch(omda, now);
+  }
+
+  applyKill(killer, victim, now = Date.now()) {
+    victim.alive = false;
+    victim.chore = null;
+    killer.killReadyAt = now + H.KILL_COOLDOWN_MS;
+    const body = { idx: victim.idx, x: Math.round(victim.x), y: Math.round(victim.y) };
+    this.bodies.set(victim.userId, body);
+    victim.socket?.emit("died", { x: body.x, y: body.y });
+    this.sendMatch(victim, now);
+    return body;
+  }
+
+  bodyNear(userId) {
+    const p = this.players.get(userId);
+    if (!this.walking() || !p || !p.alive) return null;
+    for (const [victimId, b] of this.bodies) {
+      if (H.withinTiles(p, b, H.REPORT_RANGE_TILES)) return { victimId, ...b };
+    }
+    return null;
+  }
+
+  nearDrum(userId) {
+    const p = this.players.get(userId);
+    return !!(this.walking() && p && p.alive && H.withinTiles(p, H.posOf(this.level.drum), H.DRUM_RANGE_TILES));
+  }
+
+  /** Ghosts may do chores too, so a death never makes the chore win impossible. */
+  choreStart(userId, stationId, now = Date.now()) {
+    const p = this.players.get(userId);
+    const s = H.stationById(this.level, stationId);
+    if (!this.walking() || !p || !s) return false;
+    const chore = p.chores.find((c) => c.station === stationId);
+    if (!chore || chore.done || !H.withinTiles(p, H.posOf(s), H.CHORE_RANGE_TILES)) return false;
+    p.chore = { station: stationId, at: now };
+    return true;
+  }
+
+  choreReady(userId, stationId, now = Date.now()) {
+    const p = this.players.get(userId);
+    const s = H.stationById(this.level, stationId);
+    if (!this.walking() || !p || !s || !p.chore || p.chore.station !== stationId) return false;
+    if (now - p.chore.at < H.CHORE_HOLD_MS - CHORE_SLACK_MS) return false;
+    return H.withinTiles(p, H.posOf(s), H.CHORE_RANGE_TILES);
+  }
+
+  markChoreDone(userId, stationId) {
+    const p = this.players.get(userId);
+    if (!p) return;
+    p.chore = null;
+    const c = p.chores.find((x) => x.station === stationId);
+    if (c) c.done = true;
+  }
+
+  // ---- movement ----
+
+  /** Accepts a client position or answers with a correction. Returns true if accepted. */
+  input(socket, msg, now = Date.now()) {
+    const p = this.playerBySocket(socket);
+    if (!p || !msg) return false;
+    const { x, y, seq } = msg;
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isInteger(seq)) return false;
+    if (seq <= p.seq) return false;
+
+    if (now - p.inputWindowStart >= 1000) {
+      p.inputWindowStart = now;
+      p.inputCount = 0;
+    }
+    if (++p.inputCount > MAX_INPUTS_PER_SEC) return false;
+
+    const maxBank = (H.SPEED * H.MAX_BANKED_MS) / 1000;
+    p.budget = Math.min(maxBank, p.budget + (H.SPEED * (now - p.lastAt)) / 1000);
+    p.lastAt = now;
+    p.seq = seq;
+
+    // Outside the walk phase everyone stays put; the next walk teleports them anyway.
+    if (this.match && !this.walking()) return false;
+
+    const dist = Math.hypot(x - p.x, y - p.y);
+    const ok =
+      dist <= p.budget + H.MOVE_TOLERANCE_PX &&
+      H.canStand(this.level.solid, x, y) &&
+      H.pathClear(this.level.solid, p.x, p.y, x, y);
+    if (!ok) {
+      socket.emit("correct", { x: p.x, y: p.y, seq });
+      return false;
+    }
+    p.budget = Math.max(0, p.budget - dist);
+    if (this.walking() && p.alive && isBa3atiTeam(p.roleId)) this.leavePrint(p, x, y, now);
+    p.x = x;
+    p.y = y;
+    // Walking away from a station drops the chore in progress.
+    if (p.chore) {
+      const s = H.stationById(this.level, p.chore.station);
+      if (!H.withinTiles(p, H.posOf(s), H.CHORE_RANGE_TILES)) p.chore = null;
+    }
+    return true;
+  }
+
+  /** A footprint every FOOTPRINT_STEP_PX of a living Ba3ati's walk. */
+  leavePrint(p, x, y, now) {
+    if (!p.lastPrint) p.lastPrint = { x: p.x, y: p.y };
+    const last = p.lastPrint;
+    const d = Math.hypot(x - last.x, y - last.y);
+    if (d < H.FOOTPRINT_STEP_PX) return;
+    const a = Math.round(Math.atan2(y - last.y, x - last.x) * 100) / 100;
+    this.footprints.push({ x: Math.round(x), y: Math.round(y), a, at: now });
+    p.lastPrint = { x, y };
+  }
+
+  /**
+   * Snapshot per player, interest-filtered. The living see the living; ghosts
+   * see everyone (ghosts flagged with a 4th field). Bodies go to everyone in view.
+   */
+  tick(now = Date.now()) {
+    const all = [...this.players.values()];
+    while (this.footprints.length && now - this.footprints[0].at > H.FOOTPRINT_MS) this.footprints.shift();
+    for (const me of all) {
+      if (!me.socket) continue;
+      const others = [];
+      for (const o of all) {
+        if (o === me || !H.inView(me, o)) continue;
+        if (o.alive) others.push([o.idx, Math.round(o.x), Math.round(o.y)]);
+        else if (!me.alive) others.push([o.idx, Math.round(o.x), Math.round(o.y), 1]);
+      }
+      const snap = { t: now, ack: me.seq, p: others };
+      if (this.bodies.size) {
+        const b = [];
+        for (const body of this.bodies.values()) if (H.inView(me, body)) b.push([body.idx, body.x, body.y]);
+        if (b.length) snap.b = b;
+      }
+      // Footprints: only a living الكاشف, as [x, y, ageMs, angle].
+      if (this.footprints.length && me.alive && me.roleId === KASHIF) {
+        const f = [];
+        for (const s of this.footprints) if (H.inView(me, s)) f.push([s.x, s.y, now - s.at, s.a]);
+        if (f.length) snap.f = f;
+      }
+      me.socket.volatile.emit("snap", snap);
+    }
+  }
+
+  emitRoster() {
+    const players = [...this.players.values()].map((p) => ({ i: p.idx, id: p.userId, name: p.name }));
+    this.emitter.toRoom("roster", { players });
+  }
+
+  byIdx(idx) {
+    for (const p of this.players.values()) if (p.idx === idx) return p;
+    return null;
+  }
+
+  playerBySocket(socket) {
+    for (const p of this.players.values()) if (p.socket === socket) return p;
+    return null;
+  }
+
+  start() {
+    if (this.timer) return;
+    this.timer = setInterval(() => this.tick(), H.TICK_MS);
+    this.timer.unref?.();
+  }
+
+  stop() {
+    if (this.timer) clearInterval(this.timer);
+    this.timer = null;
+  }
+}
+
+function roleName(roleId) {
+  if (!roleId) return null;
+  if (isBa3atiTeam(roleId)) return "ba3ati";
+  if (roleId === OMDA) return "omda";
+  if (roleId === KASHIF) return "kashif";
+  return "villager";
+}
+
+const sims = new Map(); // roomId -> HellaSim
+
+function getSim(roomId, emitterFactory) {
+  let sim = sims.get(roomId);
+  if (!sim) {
+    sim = new HellaSim(roomId, emitterFactory(roomId));
+    sims.set(roomId, sim);
+  }
+  return sim;
+}
+
+/** Free-walk sims go when empty; match sims stay until the match ends. */
+function dropSimIfEmpty(roomId) {
+  const sim = sims.get(roomId);
+  if (sim && !sim.match && sim.size === 0) {
+    sim.stop();
+    sims.delete(roomId);
+  }
+}
+
+function dropSim(roomId) {
+  const sim = sims.get(roomId);
+  if (!sim) return;
+  sim.stop();
+  sims.delete(roomId);
+}
+
+module.exports = { HellaSim, getSim, dropSimIfEmpty, dropSim, sims };

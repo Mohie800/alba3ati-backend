@@ -225,6 +225,10 @@ const launchRematch = async (io, room, eligibleIds) => {
 
   if (room.isQuickPlay) {
     await autoStartQuickPlayRematch(io, room);
+  } else if (room.mode === "hella") {
+    // No role setup screen: hella deals its own roles.
+    io.to(roomId).emit("rematchBegin", { room });
+    await require("./hella/phases.game").dealAndWalk(io, room);
   } else {
     await room.save();
     io.to(roomId).emit("rematchBegin", { room });
@@ -280,6 +284,14 @@ const resetRoomForRematch = (room) => {
   room.roundNumber = 1;
   room.votes = [];
   room.rematchAccepted = [];
+  if (room.hella) {
+    room.hella.chores = [];
+    room.hella.bodies = [];
+    room.hella.drumUsedBy = [];
+    room.hella.shieldUsedBy = [];
+    room.hella.shields = [];
+    room.hella.walkStartedAt = null;
+  }
 
   // Reset player states
   room.players.forEach((p) => {

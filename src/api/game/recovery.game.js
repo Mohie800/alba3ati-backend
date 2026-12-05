@@ -56,6 +56,9 @@ const recoverRoom = async (io, roomId) => {
   if (!room || (room.status !== "waiting" && room.status !== "playing")) return;
 
   room.activePlayers = 0;
+  if (room.mode === "hella" && room.status === "playing" && room.gamePhase === "walk") {
+    require("./hella/phases.game").convertWalkToMeeting(room);
+  }
   const timed = room.status === "playing" && isTimedPhase(room.gamePhase);
   if (timed) {
     // Give players time to reconnect before the phase can end.

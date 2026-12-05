@@ -15,6 +15,27 @@ const startVotingPhase = async (io, roomId) => {
   await advanceToVoting(io, room, { emitTimerEnds: false });
 };
 
+// Ends the game with `win` in one save. Room populated, under the room lock.
+const finishGame = async (io, room, win) => {
+  const roomId = room.roomId;
+  cancelTimer(roomId);
+  setPhase(room, "gameOver");
+  room.gameResult = win;
+  room.gamesCompleted = (room.gamesCompleted || 0) + 1;
+  room.gameHistory.push({
+    result: win,
+    endedAt: new Date(),
+    playerCount: room.players.filter((p) => p.player).length,
+    rounds: room.roundNumber,
+  });
+  if (room.gameHistory.length > 50) room.gameHistory.splice(0, room.gameHistory.length - 50);
+  await room.save();
+  const coinRewards = await updatePlayerStats(room, win);
+  recordGameEnd(room, win);
+  io.to(roomId).emit("gameOver", { room, win, coinRewards });
+  if (room.mode === "hella") require("./hella/phases.game").onGameOver(roomId);
+};
+
 // Runs under the room lock after night results (voted=false) or vote results
 // (voted=true); the phase guard drops duplicate or stale calls. Every outcome
 // is one save, so a crash can't apply the round increment twice.
@@ -33,22 +54,13 @@ const nightResults = async (io, roomId, voted) => {
     const win = decideWinner(alivePlayers);
 
     if (win) {
-      cancelTimer(roomId);
-      setPhase(room, "gameOver");
-      room.gameResult = win;
-      room.gamesCompleted = (room.gamesCompleted || 0) + 1;
-      room.gameHistory.push({
-        result: win,
-        endedAt: new Date(),
-        playerCount: room.players.filter((p) => p.player).length,
-        rounds: room.roundNumber,
-      });
-      if (room.gameHistory.length > 50) room.gameHistory.splice(0, room.gameHistory.length - 50);
-      await room.save();
-      const coinRewards = await updatePlayerStats(room, win);
-      recordGameEnd(room, win);
-      io.to(roomId).emit("gameOver", { room, win, coinRewards });
+      await finishGame(io, room, win);
       return false;
+    }
+
+    if (voted && room.mode === "hella") {
+      await require("./hella/phases.game").startWalk(io, room);
+      return true;
     }
 
     // continue to the next night with the updated room status and players' statuses
@@ -72,4 +84,4 @@ const nightResults = async (io, roomId, voted) => {
   }
 };
 
-module.exports = { nightResults, startVotingPhase };
+module.exports = { nightResults, startVotingPhase, finishGame };
