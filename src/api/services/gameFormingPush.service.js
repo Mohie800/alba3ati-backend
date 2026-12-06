@@ -23,7 +23,7 @@ let lastSentAt = 0;
 // Push "a game is starting" once per public room when it reaches the admin's player threshold.
 async function maybeNotifyGameForming(room) {
   try {
-    if (!room || !room.isPublic || room.isQuickPlay || room.status !== "waiting") return;
+    if (!room || !room.isPublic || room.isQuickPlay || room.mode === "hella" || room.status !== "waiting") return;
     if (room.publicRoomReadyNotifiedAt) return;
 
     const settings = await AppSettings.getSettings();

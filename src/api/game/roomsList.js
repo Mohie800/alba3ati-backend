@@ -7,6 +7,8 @@ const getActiveRooms = async () => {
       status: { $in: ["waiting", "playing"] },
       isPublic: true,
       isQuickPlay: { $ne: true },
+      // الحلة rooms are joined by code only, so older apps never see one they can't enter.
+      mode: { $ne: "hella" },
     },
     "roomId host status gamePhase isPublic isQuickPlay players.player createdAt",
   )
