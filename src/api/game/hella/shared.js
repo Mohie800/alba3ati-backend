@@ -51,24 +51,105 @@ const RIVER_X = 58;
 
 // ---- wall grid ----
 
-const emptyGrid = (w, h) => ({ w, h, cells: new Uint8Array(w * h) });
+// Movement collision is finer than the tile grid: map pieces block only their footprint.
+const COLLIDE_CELL = 8;
 
-function isSolid(grid, tx, ty) {
-  if (tx < 0 || ty < 0 || tx >= grid.w || ty >= grid.h) return true;
-  return grid.cells[ty * grid.w + tx] === 1;
+/** A wall grid of w×h cells, each `cell` px square (TILE for the tile grid). */
+const emptyGrid = (w, h, cell = TILE) => ({ w, h, cell, cells: new Uint8Array(w * h) });
+
+/** Cell coordinates of the grid (tiles for the tile grid); outside the map is solid. */
+function isSolid(grid, cx, cy) {
+  if (cx < 0 || cy < 0 || cx >= grid.w || cy >= grid.h) return true;
+  return grid.cells[cy * grid.w + cx] === 1;
 }
 
-const solidAt = (grid, x, y) => isSolid(grid, Math.floor(x / TILE), Math.floor(y / TILE));
+const solidAt = (grid, x, y) => isSolid(grid, Math.floor(x / grid.cell), Math.floor(y / grid.cell));
 
-/** A body may stand here: its centre and four edge points are on open ground. */
+const DIAG = Math.SQRT1_2;
+/** A body may stand here: its centre and eight points on its edge are on open ground. */
 function canStand(grid, x, y, radius = BODY_RADIUS - 2) {
+  const d = radius * DIAG;
   return (
     !solidAt(grid, x, y) &&
     !solidAt(grid, x - radius, y) &&
     !solidAt(grid, x + radius, y) &&
     !solidAt(grid, x, y - radius) &&
-    !solidAt(grid, x, y + radius)
+    !solidAt(grid, x, y + radius) &&
+    !solidAt(grid, x - d, y - d) &&
+    !solidAt(grid, x + d, y - d) &&
+    !solidAt(grid, x - d, y + d) &&
+    !solidAt(grid, x + d, y + d)
   );
+}
+
+/**
+ * Moves a body by (dx, dy), sliding along walls and easing round corners it clips by a few px.
+ * The client walks with this and the server accepts what it produces.
+ */
+function moveBody(grid, x, y, dx, dy) {
+  const steps = Math.max(1, Math.ceil(Math.hypot(dx, dy) / 4));
+  const sx = dx / steps;
+  const sy = dy / steps;
+  for (let i = 0; i < steps; i++) {
+    if (canStand(grid, x + sx, y + sy)) {
+      x += sx;
+      y += sy;
+      continue;
+    }
+    let moved = false;
+    if (sx && canStand(grid, x + sx, y)) {
+      x += sx;
+      moved = true;
+    }
+    if (sy && canStand(grid, x, y + sy)) {
+      y += sy;
+      moved = true;
+    }
+    if (moved) continue;
+    // Head-on into an edge: step sideways if open ground is a few px to one side.
+    const len = Math.hypot(sx, sy);
+    const px = -sy / len;
+    const py = sx / len;
+    for (let k = 2; k <= 10; k += 2) {
+      const side = [1, -1].find((sgn) => canStand(grid, x + px * k * sgn + sx, y + py * k * sgn + sy));
+      if (side) {
+        const nx = x + px * side * Math.min(len, 2);
+        const ny = y + py * side * Math.min(len, 2);
+        if (canStand(grid, nx, ny)) {
+          x = nx;
+          y = ny;
+        }
+        break;
+      }
+    }
+  }
+  return { x, y };
+}
+
+/** Polygons (world px, [{x, y}, ...]) marked solid on a grid, by cell centre. */
+function rasterPolygons(grid, polygons) {
+  const c = grid.cell;
+  for (const poly of polygons) {
+    const xs = poly.map((p) => p.x);
+    const ys = poly.map((p) => p.y);
+    const cx0 = Math.max(0, Math.floor(Math.min(...xs) / c));
+    const cx1 = Math.min(grid.w - 1, Math.floor(Math.max(...xs) / c));
+    const cy0 = Math.max(0, Math.floor(Math.min(...ys) / c));
+    const cy1 = Math.min(grid.h - 1, Math.floor(Math.max(...ys) / c));
+    for (let cy = cy0; cy <= cy1; cy++) {
+      const py = (cy + 0.5) * c;
+      for (let cx = cx0; cx <= cx1; cx++) {
+        const px = (cx + 0.5) * c;
+        let inside = false;
+        for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+          const a = poly[i];
+          const b = poly[j];
+          if (a.y > py !== b.y > py && px < ((b.x - a.x) * (py - a.y)) / (b.y - a.y) + a.x) inside = !inside;
+        }
+        if (inside) grid.cells[cy * grid.w + cx] = 1;
+      }
+    }
+  }
 }
 
 /** True if the straight path between two points stays on open ground. */
@@ -84,10 +165,10 @@ function pathClear(grid, ax, ay, bx, by) {
 
 /** True if a wall tile lies on the grid line between the two points (sound blocking). */
 function wallBetween(grid, ax, ay, bx, by) {
-  let x0 = Math.floor(ax / TILE);
-  let y0 = Math.floor(ay / TILE);
-  const x1 = Math.floor(bx / TILE);
-  const y1 = Math.floor(by / TILE);
+  let x0 = Math.floor(ax / grid.cell);
+  let y0 = Math.floor(ay / grid.cell);
+  const x1 = Math.floor(bx / grid.cell);
+  const y1 = Math.floor(by / grid.cell);
   const dx = Math.abs(x1 - x0);
   const dy = -Math.abs(y1 - y0);
   const sx = x0 < x1 ? 1 : -1;
@@ -142,6 +223,9 @@ const tileOfPx = (obj) => ({ tx: Math.floor(obj.x / TILE), ty: Math.floor(obj.y 
 /**
  * Builds a level from a Tiled map (JSON, orthogonal, 32 px tiles). The contract for map makers:
  * - tile layer "walls": any non-empty tile blocks movement and halves sound;
+ * - optional object layer "collision": polygons and rectangles that block movement too, on a
+ *   COLLIDE_CELL grid (the footprints of buildings, trees and furniture); with the bool property
+ *   "sight" they also block line of sight and muffle voices (walls, houses);
  * - object layer "places", point objects by class: "drum" (one), "spawn" (one, defaults to the
  *   drum), "station" (name = id, property "label" = Arabic name), "zone" (name = Arabic name,
  *   optional property "radius" in tiles), "lamp" (lights a circle for everyone, optional
@@ -159,10 +243,46 @@ function levelFromTiled(tiled) {
   if (!walls || !Array.isArray(walls.data) || walls.data.length !== w * h) {
     throw new Error('map needs an uncompressed tile layer "walls"');
   }
-  const solid = emptyGrid(w, h);
+  // Fine grid: wall tiles, then the collision shapes.
+  const k = TILE / COLLIDE_CELL;
+  const collide = emptyGrid(w * k, h * k, COLLIDE_CELL);
   walls.data.forEach((gid, i) => {
-    if (gid) solid.cells[i] = 1;
+    if (!gid) return;
+    const tx = i % w;
+    const ty = Math.floor(i / w);
+    for (let y = 0; y < k; y++) for (let x = 0; x < k; x++) collide.cells[(ty * k + y) * collide.w + tx * k + x] = 1;
   });
+  const shapes = (tiled.layers || []).find((l) => l.type === "objectgroup" && l.name === "collision");
+  const polygons = [];
+  const sightPolygons = [];
+  for (const o of shapes?.objects || []) {
+    let poly = null;
+    if (o.polygon) poly = o.polygon.map((p) => ({ x: o.x + p.x, y: o.y + p.y }));
+    else if (o.width && o.height && !o.ellipse && !o.point)
+      poly = [
+        { x: o.x, y: o.y },
+        { x: o.x + o.width, y: o.y },
+        { x: o.x + o.width, y: o.y + o.height },
+        { x: o.x, y: o.y + o.height },
+      ];
+    if (!poly) continue;
+    polygons.push(poly);
+    if (propOf(o, "sight")) sightPolygons.push(poly);
+  }
+  rasterPolygons(collide, polygons);
+  // Line of sight: the wall tiles (map edge) and the tall shapes.
+  const sight = emptyGrid(collide.w, collide.h, COLLIDE_CELL);
+  walls.data.forEach((gid, i) => {
+    if (!gid) return;
+    const tx = i % w;
+    const ty = Math.floor(i / w);
+    for (let y = 0; y < k; y++) for (let x = 0; x < k; x++) sight.cells[(ty * k + y) * sight.w + tx * k + x] = 1;
+  });
+  rasterPolygons(sight, sightPolygons);
+  // Tile grid for path finding: a tile is open when a body fits at its centre.
+  const solid = emptyGrid(w, h);
+  for (let ty = 0; ty < h; ty++)
+    for (let tx = 0; tx < w; tx++) if (!canStand(collide, tileCenter(tx), tileCenter(ty))) solid.cells[ty * w + tx] = 1;
 
   const places = (tiled.layers || []).find((l) => l.type === "objectgroup" && l.name === "places");
   if (!places) throw new Error('map needs an object layer "places"');
@@ -189,14 +309,15 @@ function levelFromTiled(tiled) {
   if (!drum) throw new Error("map needs a drum");
   if (stations.length < 3) throw new Error("map needs at least 3 stations");
   const defaultZone = propOf(tiled, "defaultZone") || "الحلة";
-  return { w, h, solid, tiled, drum, spawn: spawn || drum, stations, zones, lamps, defaultZone };
+  return { w, h, solid, collide, sight, tiled, drum, spawn: spawn || drum, stations, zones, lamps, defaultZone };
 }
 
 /** Problems that would break a match on this level (empty = fine). Used by the pack builder and tests. */
 function checkLevel(level) {
   const errors = [];
   const reach = new Uint8Array(level.w * level.h);
-  const start = level.spawn;
+  const first = spawnPoint(level, 0);
+  const start = { tx: Math.floor(first.x / TILE), ty: Math.floor(first.y / TILE) };
   if (isSolid(level.solid, start.tx, start.ty)) errors.push("spawn is inside a wall");
   else {
     const q = [[start.tx, start.ty]];
@@ -212,15 +333,24 @@ function checkLevel(level) {
       }
     }
   }
-  const named = [["drum", level.drum], ...level.stations.map((s) => [`station ${s.id}`, s])];
+  // The drum may stand on its own footprint: it only has to be reachable within its range.
+  const r = Math.ceil(DRUM_RANGE_TILES);
+  let drumReached = false;
+  for (let ty = level.drum.ty - r; ty <= level.drum.ty + r; ty++)
+    for (let tx = level.drum.tx - r; tx <= level.drum.tx + r; tx++) {
+      if (tx < 0 || ty < 0 || tx >= level.w || ty >= level.h || !reach[ty * level.w + tx]) continue;
+      if (withinTiles(posOf({ tx, ty }), posOf(level.drum), DRUM_RANGE_TILES - 0.5)) drumReached = true;
+    }
+  if (!drumReached) errors.push("the drum can't be reached from the spawn");
+  const named = level.stations.map((s) => [`station ${s.id}`, s]);
   for (const [label, t] of named) {
     const p = posOf(t);
-    if (!canStand(level.solid, p.x, p.y)) errors.push(`${label} is not on open ground`);
+    if (!canStand(level.collide, p.x, p.y)) errors.push(`${label} is not on open ground`);
     else if (!reach[t.ty * level.w + t.tx]) errors.push(`${label} can't be reached from the spawn`);
   }
   for (let i = 0; i < 15; i++) {
     const p = spawnPoint(level, i);
-    if (!canStand(level.solid, p.x, p.y)) errors.push(`spawn point ${i} is blocked`);
+    if (!canStand(level.collide, p.x, p.y)) errors.push(`spawn point ${i} is blocked`);
   }
   return errors;
 }
@@ -241,11 +371,11 @@ function zoneAt(level, x, y) {
   return best || level.defaultZone;
 }
 
-/** Spawn points on a ring around the level's spawn (the ديوان). */
+/** Spawn points on a ring around the level's spawn (the ديوان), map property "spawnRadius" tiles. */
 function spawnPoint(level, index) {
   const c = posOf(level.spawn);
   const a = (index % 15) * ((Math.PI * 2) / 15);
-  const r = 3 * TILE;
+  const r = (Number(propOf(level.tiled, "spawnRadius")) || 3) * TILE;
   return { x: Math.round(c.x + Math.cos(a) * r), y: Math.round(c.y + Math.sin(a) * r) };
 }
 
@@ -418,9 +548,11 @@ module.exports = {
   FOOTPRINT_MS,
   FOOTPRINT_STEP_PX,
   SHIELD_RANGE_TILES,
+  COLLIDE_CELL,
   emptyGrid,
   isSolid,
   canStand,
+  moveBody,
   pathClear,
   wallBetween,
   computeNearby,

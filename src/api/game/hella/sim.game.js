@@ -325,10 +325,12 @@ class HellaSim {
     if (this.match && !this.walking()) return false;
 
     const dist = Math.hypot(x - p.x, y - p.y);
-    const ok =
-      dist <= p.budget + H.MOVE_TOLERANCE_PX &&
-      H.canStand(this.level.solid, x, y) &&
-      H.pathClear(this.level.solid, p.x, p.y, x, y);
+    // Ghosts drift through walls; they only have to stay on the map.
+    const grid = this.level.collide;
+    const placed = p.alive
+      ? H.canStand(grid, x, y) && H.pathClear(grid, p.x, p.y, x, y)
+      : x >= 0 && y >= 0 && x < this.level.w * H.TILE && y < this.level.h * H.TILE;
+    const ok = dist <= p.budget + H.MOVE_TOLERANCE_PX && placed;
     if (!ok) {
       socket.emit("correct", { x: p.x, y: p.y, seq });
       return false;

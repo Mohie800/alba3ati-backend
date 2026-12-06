@@ -91,7 +91,9 @@ async function main() {
   if (fs.existsSync(imagesDir)) {
     for (const f of fs.readdirSync(imagesDir).sort()) {
       if (!/\.(png|jpe?g|webp)$/i.test(f)) continue;
-      const buf = await sharp(fs.readFileSync(path.join(imagesDir, f))).webp({ quality: 90, alphaQuality: 100 }).toBuffer();
+      // Blend weights are data: lossy blocks would show as seams in the ground.
+      const webp = f.startsWith("ground-splat") ? { lossless: true } : { quality: 90, alphaQuality: 100 };
+      const buf = await sharp(fs.readFileSync(path.join(imagesDir, f))).webp(webp).toBuffer();
       assets[path.parse(f).name] = write(hashed(path.parse(f).name, buf, ".webp"), buf);
     }
   }

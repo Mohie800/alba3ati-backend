@@ -1,5 +1,7 @@
 // Local only: plays one full الحلة match with bot players (real guest accounts).
 // usage: node scripts/hella-match-bots.js [players=7] [url=http://localhost:3009]
+// HELLA_JOIN_ROOM=<roomId>: the bots join that room instead and wait for its host to start.
+// HELLA_BOTS_PASSIVE=1: bots only wander between places (no kills, chores or reports).
 const { io } = require("socket.io-client");
 const H = require("../src/api/game/hella/shared");
 
@@ -174,6 +176,12 @@ class Bot {
   step() {
     const m = this.match;
     if (!m || m.phase !== "walk" || !this.me) return;
+    if (process.env.HELLA_BOTS_PASSIVE === "1") {
+      const spots = [LEVEL.drum, ...LEVEL.stations];
+      if (!this.wander || Math.hypot(H.posOf(this.wander).x - this.me.x, H.posOf(this.wander).y - this.me.y) < H.TILE)
+        this.wander = spots[Math.floor(Math.random() * spots.length)];
+      return this.walkTo(H.posOf(this.wander));
+    }
     const ba3ati = m.role === "ba3ati" && m.alive;
 
     if (ba3ati) {
@@ -213,6 +221,44 @@ async function loadPack() {
   log(`pack v${PACK_VERSION} loaded over HTTP: ${LEVEL.w}x${LEVEL.h}, ${LEVEL.stations.length} stations`);
 }
 
+/** Join mode: report the pack, then play every game the human host starts, until killed. */
+async function playAsGuests(bots, roomId) {
+  log(`${bots.length} bots in room ${roomId}; start the game from the app`);
+  const ready = async () => {
+    if (!PACK_VERSION) return;
+    for (const b of bots) await b.main.timeout(5000).emitWithAck("hellaReady", { packVersion: PACK_VERSION });
+  };
+  await ready();
+  const host = bots[0];
+  host.main.on("hellaStarted", async () => {
+    log("game started");
+    for (const b of bots) {
+      clearInterval(b.timer);
+      b.h?.close();
+      b.match = null;
+      await b.connectHella();
+    }
+  });
+  host.main.on("hellaPhase", ({ phase }) => log(`phase ${phase}`));
+  host.main.on("phaseTimer", ({ phase, duration }) => {
+    if (phase !== "voting") return;
+    // Vote late, so the human sees the screen fill up.
+    setTimeout(() => {
+      for (const b of bots) {
+        const m = b.match;
+        if (!m || !m.alive) continue;
+        const targets = bots.filter((o) => o !== b && o.match?.alive && !(m.role === "ba3ati" && m.partners.includes(o.idx)));
+        const t = targets[Math.floor(Math.random() * targets.length)];
+        if (t && Math.random() < 0.8) b.main.emit("vote", { roomId, targetId: t.userId, playerId: b.userId });
+      }
+    }, Math.min(8000, ((duration || 20) * 1000) / 2));
+  });
+  host.main.on("gameOver", ({ win }) => {
+    log("GAME OVER", win);
+    setTimeout(ready, 3000);
+  });
+}
+
 (async () => {
   await loadPack();
   const bots = [];
@@ -225,11 +271,15 @@ async function loadPack() {
     bots.push(b);
   }
   const host = bots[0];
-  host.main.emit("createRoom", host.userId);
-  const { room } = await new Promise((r) => host.main.once("roomCreated", r));
-  const roomId = room.roomId;
-  log(`room ${roomId} created`);
-  for (const b of bots.slice(1)) {
+  const joinRoom = process.env.HELLA_JOIN_ROOM;
+  let roomId = joinRoom;
+  if (!joinRoom) {
+    host.main.emit("createRoom", host.userId);
+    const { room } = await new Promise((r) => host.main.once("roomCreated", r));
+    roomId = room.roomId;
+    log(`room ${roomId} created`);
+  }
+  for (const b of joinRoom ? bots : bots.slice(1)) {
     b.main.emit("joinRoom", { roomId, player: b.userId });
     await new Promise((r, j) => {
       b.main.once("roomJoined", r);
@@ -248,6 +298,7 @@ async function loadPack() {
     await new Promise((r) => main.once("roomJoined", r));
     extra = { main, userId };
   }
+  if (joinRoom) return playAsGuests(bots, roomId);
   const mode = await host.main.timeout(5000).emitWithAck("hellaSetMode", { mode: "hella" });
   log(`room ${roomId}, ${N} players, setMode`, mode);
 

@@ -8,7 +8,8 @@ const KASHIF = "4"; // الكاشف: sees Ba3ati footprints
 const HELLA_VILLAGER = "10";
 
 const HELLA_MIN_PLAYERS = 6;
-const WALK_TIME = 180;
+// HELLA_WALK_TIME lengthens the walk phase for local testing only.
+const WALK_TIME = (process.env.NODE_ENV !== "production" && Number(process.env.HELLA_WALK_TIME)) || 180;
 const MEETING_TIME = 7;
 const HELLA_DISCUSSION_TIME = 90;
 const CHORES_PER_PLAYER = 3;

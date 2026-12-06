@@ -6,7 +6,7 @@ const fs = require("fs");
 const path = require("path");
 const sharp = require("sharp");
 
-const ART = 64; // px per tile in the art; the game draws it at 32 world px per tile
+const ART = 128; // px per tile in the art (about one phone pixel per art pixel); 32 world px per tile
 const dir = process.argv[2];
 if (!dir) {
   console.error("usage: node scripts/hella-art-process.js <hella-art dir>");
@@ -14,26 +14,66 @@ if (!dir) {
 }
 const raw = (f) => path.join(dir, "raw", f);
 
-// Display width in tiles. solid = bottom fraction of the image that blocks movement
-// (0 = walk-through), flat = drawn under walkers instead of depth-sorted.
+// Display width in tiles; flat = drawn under walkers instead of depth-sorted.
+// shape: the ground footprint that blocks movement, as polygons in the object's box without
+// its shadow (0,0 top-left, 1,1 bottom-right), fitted by eye to where the art meets the ground.
+// sight: tall enough to block line of sight (and muffle voices).
+const rect = (x0, y0, x1, y1) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
 const PIECES = {
-  "house-small": { w: 6.5, solid: 0.6 },
-  "house-large": { w: 9, solid: 0.75 },
-  "wall-h": { w: 8, solid: 1 },
-  "wall-h-alt": { w: 8, solid: 1 },
-  "wall-v": { w: 1, solid: 1 },
-  diwan: { w: 6.5, solid: 0, flat: true },
-  "stall-pots": { w: 3.5, solid: 0.45 },
-  "stall-spices": { w: 3.5, solid: 0.45 },
-  dunki: { w: 4.5, solid: 0.45 },
-  mill: { w: 4.5, solid: 0.55 },
-  zariba: { w: 6, solid: 0.7 },
-  graves: { w: 5, solid: 0 },
-  palm: { w: 4, solid: 0.12, key: "hard" },
-  "tree-neem": { w: 5, solid: 0.15, key: "hard" },
-  felucca: { w: 4.5, solid: 0 },
-  angareeb: { w: 2.2, solid: 0 },
+  "house-small": { w: 6.5, sight: true, shape: [rect(0.01, 0.77, 0.99, 1)] },
+  "house-large": { w: 9, sight: true, shape: [rect(0.01, 0.4, 0.99, 1)] },
+  "wall-h": { w: 8, sight: true, shape: [rect(0, 0.35, 1, 1)] },
+  "wall-h-alt": { w: 8, sight: true, shape: [rect(0, 0.35, 1, 1)] },
+  "wall-v": { w: 1, sight: true, shape: [rect(0.05, 0.02, 0.95, 1)] },
+  // Eight beds round the drum; each blocks only its middle, so the corners between beds stay open.
+  diwan: {
+    w: 6.5,
+    flat: true,
+    shape: [
+      rect(0.4, 0.02, 0.6, 0.12),
+      rect(0.41, 0.88, 0.6, 0.99),
+      rect(0.01, 0.42, 0.11, 0.61),
+      rect(0.89, 0.42, 0.99, 0.61),
+      [[0.097, 0.189], [0.217, 0.059], [0.283, 0.121], [0.163, 0.251]],
+      [[0.903, 0.189], [0.783, 0.059], [0.717, 0.121], [0.837, 0.251]],
+      [[0.097, 0.811], [0.217, 0.941], [0.283, 0.879], [0.163, 0.749]],
+      [[0.903, 0.811], [0.783, 0.941], [0.717, 0.879], [0.837, 0.749]],
+    ],
+  },
+  "stall-pots": { w: 3.5, shape: [rect(0.08, 0.6, 0.95, 0.97)] },
+  "stall-spices": { w: 3.5, shape: [rect(0.03, 0.55, 0.97, 0.98)] },
+  dunki: { w: 4.5, shape: [[[0.02, 0.55], [0.98, 0.5], [0.98, 0.85], [0.65, 0.92], [0.27, 0.92], [0.02, 0.88]]] },
+  mill: { w: 4.5, shape: [rect(0.08, 0.55, 0.94, 0.92), rect(0.06, 0.9, 0.12, 0.97), rect(0.9, 0.9, 0.96, 0.97)] },
+  zariba: { w: 6, sight: true, shape: [[[0.06, 0.2], [0.94, 0.2], [1, 0.45], [0.97, 0.78], [0.82, 0.94], [0.5, 0.98], [0.18, 0.94], [0.03, 0.78], [0, 0.45]]] },
+  graves: {
+    w: 5,
+    shape: [rect(0.03, 0.3, 0.21, 0.9), rect(0.23, 0.3, 0.4, 0.9), rect(0.42, 0.3, 0.58, 0.9), rect(0.62, 0.3, 0.78, 0.9), rect(0.8, 0.3, 0.98, 0.9)],
+  },
+  palm: { w: 4, key: "hard", shape: [rect(0.42, 0.92, 0.56, 1)] },
+  "tree-neem": { w: 5, key: "hard", shape: [rect(0.4, 0.86, 0.54, 0.96)] },
+  felucca: { w: 4.5 },
+  angareeb: { w: 2.2, shape: [rect(0.02, 0.45, 0.98, 0.98)] },
+  bush: { w: 1.8, shape: [rect(0.28, 0.78, 0.72, 1)] },
+  rocks: { w: 1.6, shape: [rect(0.04, 0.55, 0.97, 0.98)] },
+  zir: { w: 2.2, shape: [rect(0.03, 0.7, 0.97, 1)] },
+  "donkey-cart": { w: 3.6, shape: [rect(0.42, 0.55, 0.98, 0.97)] },
+  firewood: { w: 2.6, shape: [rect(0.02, 0.45, 0.48, 0.75), rect(0.45, 0.55, 0.98, 0.97)] },
+  // Open shade: only the four posts and the pot block; the roof fades when you walk under it.
+  rakuba: {
+    w: 4.5,
+    shape: [
+      rect(0.09, 0.93, 0.15, 1),
+      rect(0.85, 0.93, 0.91, 1),
+      rect(0.17, 0.56, 0.22, 0.63),
+      rect(0.79, 0.56, 0.84, 0.63),
+      rect(0.62, 0.7, 0.75, 0.8),
+    ],
+  },
+  well: { w: 2.3, shape: [[[0.1, 0.75], [0.25, 0.62], [0.5, 0.58], [0.75, 0.62], [0.88, 0.75], [0.8, 0.93], [0.5, 1], [0.18, 0.93]]] },
+  baskets: { w: 2.6, shape: [rect(0.01, 0.4, 0.9, 0.92)] },
 };
+// Sheets of small decals (3 columns × 2 rows) cut into grass-1… : flat, no collision.
+const DECAL_SHEETS = { grass: { file: "grass-tufts.jpg", w: 0.8 } };
 
 /**
  * Removes the green background. "unmix": each pixel is read as subject + some share of the
@@ -181,12 +221,12 @@ async function figure(file, flip) {
   return { k, bb, hw, hx };
 }
 
-// Frame canvas (2x): feet at FOOT_Y, head centre on the middle column.
-const FRAME_W = 84;
-const FRAME_H = 112;
-const FOOT_Y = 106;
+// Frame canvas (ART px): feet at FOOT_Y, head centre on the middle column.
+const FRAME_W = 168;
+const FRAME_H = 224;
+const FOOT_Y = 212;
 // A head in profile measures ~11% narrower than from the front.
-const HEAD_W = { down: 23, up: 23, side: 20.5 };
+const HEAD_W = { down: 46, up: 46, side: 41 };
 
 /**
  * Splits a frame in two: the jalabiya (bright, unsaturated pixels below the face) on its own,
@@ -214,9 +254,9 @@ function splitRobe(buf) {
   let y = 0;
   while (y < H && whiteIn(y) === 0) y++;
   const turbanTop = y;
-  while (y < H && whiteIn(y) > 3) y++; // turban
-  while (y < H && whiteIn(y) <= 6) y++; // face and neck
-  const robeTop = Math.max(y, turbanTop + 18);
+  while (y < H && whiteIn(y) > 6) y++; // turban
+  while (y < H && whiteIn(y) <= 12) y++; // face and neck
+  const robeTop = Math.max(y, turbanTop + 36);
   for (let yy = robeTop; yy < H; yy++)
     for (let x = 0; x < W; x++) {
       const i = (yy * W + x) * 4;
@@ -263,6 +303,30 @@ async function main() {
     meta[name] = { ...spec, px: [m.width, m.height], foot, solidBox };
     console.log(`${name}: ${m.width}x${m.height} foot ${foot}`);
   }
+  for (const [prefix, sheet] of Object.entries(DECAL_SHEETS)) {
+    const k = await key(raw(sheet.file));
+    for (let i = 0; i < 6; i++) {
+      const cell = { left: Math.round(((i % 3) * k.W) / 3), top: Math.round((Math.floor(i / 3) * k.H) / 2) };
+      cell.width = Math.round(k.W / 3);
+      cell.height = Math.round(k.H / 2);
+      const part = { W: cell.width, H: cell.height, data: await img(k).extract(cell).raw().toBuffer() };
+      const box = bbox(part, 64);
+      const pad = 6;
+      const crop = {
+        left: Math.max(0, box.left - pad),
+        top: Math.max(0, box.top - pad),
+        width: Math.min(part.W - Math.max(0, box.left - pad), box.width + pad * 2),
+        height: Math.min(part.H - Math.max(0, box.top - pad), box.height + pad * 2),
+      };
+      const s = (sheet.w * ART) / box.width;
+      const buf = await img(part).extract(crop).resize({ width: Math.round(crop.width * s) }).png().toBuffer();
+      const m = await sharp(buf).metadata();
+      const name = `${prefix}-${i + 1}`;
+      fs.writeFileSync(path.join(piecesDir, `${name}.png`), buf);
+      meta[name] = { w: sheet.w, flat: true, px: [m.width, m.height], foot: 0, solidBox: [0, 0, m.width, m.height] };
+    }
+    console.log(`${prefix}: 6 decals`);
+  }
   fs.writeFileSync(path.join(piecesDir, "pieces.json"), JSON.stringify(meta, null, 1));
 
   // Down/up step 2 is step 1 mirrored: Gemini couldn't swap the stepping foot.
@@ -291,14 +355,107 @@ async function main() {
 
   // Footprints and icons are already transparent.
   for (const side of ["left", "right"])
-    await sharp(path.join(dir, `print-${side}.png`)).resize({ height: 22 }).png().toFile(path.join(spritesDir, `print-${side}.png`));
+    await sharp(path.join(dir, `print-${side}.png`)).resize({ height: 44 }).png().toFile(path.join(spritesDir, `print-${side}.png`));
   const icons = { dunki: "water", mill: "grind", souq: "souq", zariba: "goats", shield: "shield", drum: "drum" };
   for (const [id, f] of Object.entries(icons))
-    await sharp(path.join(dir, `icon-${f}.png`)).resize(128, 128, { fit: "contain", background: { r: 0, g: 0, b: 0, alpha: 0 } }).png().toFile(path.join(spritesDir, `icon-${id}.png`));
+    await sharp(path.join(dir, `icon-${f}.png`)).resize(256, 256, { fit: "contain", background: { r: 0, g: 0, b: 0, alpha: 0 } }).png().toFile(path.join(spritesDir, `icon-${id}.png`));
+
+  // HUD button icons: trimmed, centred in a square.
+  // Trimmed to the solid object, so a soft drop shadow doesn't pull it off centre.
+  const fit = async (k, size, out) => {
+    const b = bbox(k, 200);
+    await img(k)
+      .extract(b)
+      .resize(size, size, { fit: "contain", background: { r: 0, g: 0, b: 0, alpha: 0 } })
+      .png()
+      .toFile(path.join(spritesDir, out));
+  };
+  for (const b of ["use", "report", "kill", "map", "mic"]) await fit(await key(raw(`btn-${b}.jpg`)), 256, `btn-${b}.png`);
+  // Cut-outs scaled by height (ghost floats like a villager frame) or width.
+  // keepX: share of the trimmed width to keep, from the left (drops a loose cap beside the jerrycan).
+  const trimmed = async (file, out, { width, height, mode, keepX = 1 }) => {
+    const k = await key(raw(file), mode);
+    const box = bbox(k, 32);
+    const b = { ...box, width: Math.round(box.width * keepX) };
+    await img(k).extract(b).resize(width ? { width } : { height }).png().toFile(path.join(spritesDir, out));
+  };
+  await trimmed("ghost-down.jpg", "ghost.png", { height: FOOT_Y });
+  await trimmed("fx-kill.jpg", "fx-kill.png", { width: 384 });
+  for (const [f, w, keepX] of [["mg-pump-handle", 560], ["mg-jerrycan", 300, 0.84], ["mg-grain-sack", 300], ["mg-goat", 180]])
+    await trimmed(`${f}.jpg`, `${f}.png`, { width: w, keepX });
+  // Market goods: a 3×2 sheet.
+  const goods = await key(raw("mg-souq-goods.jpg"));
+  for (let i = 0; i < 6; i++) {
+    const cell = {
+      left: Math.round(((i % 3) * goods.W) / 3),
+      top: Math.round((Math.floor(i / 3) * goods.H) / 2),
+      width: Math.round(goods.W / 3),
+      height: Math.round(goods.H / 2),
+    };
+    const part = { W: cell.width, H: cell.height, data: await img(goods).extract(cell).raw().toBuffer() };
+    await fit(part, 192, `mg-good-${i + 1}.png`);
+  }
+  // Full scenes: mini-game backgrounds and splashes (opaque).
+  for (const f of ["mg-dunki", "mg-mill", "mg-souq", "mg-zariba"])
+    await sharp(raw(`${f}.jpg`)).resize(768, 768).png().toFile(path.join(spritesDir, `${f}.png`));
+  for (const f of ["splash-report", "splash-drum", "splash-killed"])
+    await sharp(raw(`${f}.jpg`)).resize({ width: 1280 }).png().toFile(path.join(spritesDir, `${f}.png`));
 
   for (const g of ["sand", "plaza", "river", "bank", "graves"])
     fs.copyFileSync(path.join(dir, `ground-${g}.png`), path.join(groundDir, `${g}.png`));
+  await pathTexture(path.join(groundDir, "path.png"));
   console.log("done");
+}
+
+/**
+ * Footpath ground texture: the solid middle of the path strip (seamless left to right), stacked
+ * in shifted copies that cross-fade into each other, so it also tiles top to bottom.
+ */
+async function pathTexture(out) {
+  const k = await key(raw("path-decal.jpg"));
+  const solid = [];
+  for (let y = 0; y < k.H; y++) {
+    let n = 0;
+    for (let x = 0; x < k.W; x++) if (k.data[(y * k.W + x) * 4 + 3] > 250) n++;
+    if (n > k.W * 0.995) solid.push(y);
+  }
+  const top = solid[0] + 4;
+  const height = solid[solid.length - 1] - 4 - top;
+  const SIZE = 1024;
+  const bandH = Math.round((height * SIZE) / k.W);
+  const band = await img(k).extract({ left: 0, top, width: k.W, height }).resize(SIZE, bandH, { fit: "fill" }).removeAlpha().raw().toBuffer();
+  const ov = Math.round(bandH * 0.3);
+  const n = Math.ceil(SIZE / (bandH - ov));
+  const step = SIZE / n;
+  const acc = new Float32Array(SIZE * SIZE * 3);
+  const rand = (() => {
+    let s = 977;
+    return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 0x100000000);
+  })();
+  const bands = Array.from({ length: n }, () => ({ shift: Math.floor(rand() * SIZE), flip: rand() < 0.5 }));
+  // Band i fades in over the one before it; band 0 is drawn again at the end to fade over the last.
+  const draw = (i, rows) => {
+    const { shift, flip } = bands[i];
+    const y0 = Math.round(i * step);
+    for (let r = 0; r < rows; r++) {
+      const w = r < ov ? r / ov : 1;
+      const y = (y0 + r) % SIZE;
+      for (let x = 0; x < SIZE; x++) {
+        const sx = (flip ? SIZE - 1 - x : x + shift) % SIZE;
+        const si = (r * SIZE + sx) * 3;
+        const di = (y * SIZE + x) * 3;
+        for (let c = 0; c < 3; c++) acc[di + c] = acc[di + c] * (1 - w) + band[si + c] * w;
+      }
+    }
+  };
+  for (let i = 0; i < n; i++) draw(i, Math.min(bandH, Math.ceil(step) + ov));
+  draw(0, ov);
+  // A touch darker than the sand around it, so the track reads at night.
+  await sharp(Buffer.from(acc.map((v) => Math.round(v))), { raw: { width: SIZE, height: SIZE, channels: 3 } })
+    .modulate({ brightness: 0.88, saturation: 1.08 })
+    .png()
+    .toFile(out);
+  console.log(`path texture: ${n} bands of ${bandH}px`);
 }
 
 main().catch((e) => {
