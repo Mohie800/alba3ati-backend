@@ -17,8 +17,6 @@ const BODY_RADIUS = 10;
 const MAX_BANKED_MS = 600;
 const MOVE_TOLERANCE_PX = 6;
 
-const HEAR_RADIUS_TILES = 7;
-const SUBSCRIBE_MARGIN_TILES = 2;
 // Interest area for snapshots (half-extents, tiles): a portrait phone plus a margin.
 const VIEW_HALF_W_TILES = 12;
 const VIEW_HALF_H_TILES = 18;
@@ -35,7 +33,8 @@ const LIGHT_RADIUS_TILES = 4;
 const BA3ATI_LIGHT_RADIUS_TILES = 6;
 const ZONE_RADIUS_TILES = 6;
 const LAMP_RADIUS_TILES = 4;
-// الكاشف sees Ba3ati footprints this long; العمدة shields someone this close.
+// A Ba3ati leaves a trail for TRAIL_MS after a kill; each print lasts FOOTPRINT_MS. العمدة shields someone this close.
+const TRAIL_MS = 15000;
 const FOOTPRINT_MS = 10000;
 const FOOTPRINT_STEP_PX = 14;
 const SHIELD_RANGE_TILES = 1.5;
@@ -187,20 +186,6 @@ function wallBetween(grid, ax, ay, bx, by) {
     if ((x0 !== x1 || y0 !== y1) && isSolid(grid, x0, y0)) return true;
   }
   return false;
-}
-
-/** Hearing volume (0–1) of each other player within hearing radius + margin. */
-function computeNearby(grid, me, others) {
-  const out = [];
-  const maxTiles = HEAR_RADIUS_TILES + SUBSCRIBE_MARGIN_TILES;
-  for (const o of others) {
-    const d = Math.hypot(o.x - me.x, o.y - me.y) / TILE;
-    if (d > maxTiles) continue;
-    let volume = Math.max(0, 1 - d / HEAR_RADIUS_TILES);
-    if (volume > 0 && wallBetween(grid, me.x, me.y, o.x, o.y)) volume *= 0.5;
-    out.push({ id: o.id, volume: Math.round(volume * 100) / 100 });
-  }
-  return out;
 }
 
 function inView(me, o) {
@@ -532,8 +517,6 @@ module.exports = {
   BODY_RADIUS,
   MAX_BANKED_MS,
   MOVE_TOLERANCE_PX,
-  HEAR_RADIUS_TILES,
-  SUBSCRIBE_MARGIN_TILES,
   VIEW_HALF_W_TILES,
   VIEW_HALF_H_TILES,
   KILL_RANGE_TILES,
@@ -545,6 +528,7 @@ module.exports = {
   CHORE_HOLD_MS,
   LIGHT_RADIUS_TILES,
   BA3ATI_LIGHT_RADIUS_TILES,
+  TRAIL_MS,
   FOOTPRINT_MS,
   FOOTPRINT_STEP_PX,
   SHIELD_RANGE_TILES,
@@ -555,7 +539,6 @@ module.exports = {
   moveBody,
   pathClear,
   wallBetween,
-  computeNearby,
   inView,
   tileCenter,
   posOf,

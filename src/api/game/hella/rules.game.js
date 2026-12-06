@@ -3,7 +3,7 @@ const { isBa3atiTeam } = require("../engine/rules");
 
 const BA3ATI = "1";
 const OMDA = "2"; // العمدة: one shield per game
-const KASHIF = "4"; // الكاشف: sees Ba3ati footprints
+const JENABU = "8"; // جنابو: sees the Ba3ati's trail after a kill
 // أهل الحلة: plain villager, hella-only (not in constants.ROLES, never sold).
 const HELLA_VILLAGER = "10";
 
@@ -15,8 +15,8 @@ const HELLA_DISCUSSION_TIME = 90;
 const CHORES_PER_PLAYER = 3;
 
 const ba3atiCountFor = (n) => (n >= 12 ? 3 : n >= 8 ? 2 : 1);
-// Special villagers: الكاشف from 6 players, العمدة from 7.
-const specialsFor = (n) => [...(n >= 6 ? [KASHIF] : []), ...(n >= 7 ? [OMDA] : [])];
+// Special villagers: جنابو from 6 players, العمدة from 7.
+const specialsFor = (n) => [...(n >= 6 ? [JENABU] : []), ...(n >= 7 ? [OMDA] : [])];
 
 function shuffle(list, rng) {
   const a = [...list];
@@ -63,7 +63,7 @@ const choresComplete = (chores) => {
 module.exports = {
   BA3ATI,
   OMDA,
-  KASHIF,
+  JENABU,
   HELLA_VILLAGER,
   HELLA_MIN_PLAYERS,
   WALK_TIME,

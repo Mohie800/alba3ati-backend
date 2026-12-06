@@ -543,6 +543,12 @@ async function main() {
       path.join(artDir, "sprites", f),
       path.join(outDir, "images", f),
     );
+  // Processed sounds (hella-art/sounds), if any, go into the pack as they are.
+  const soundsDir = path.join(artDir, "sounds");
+  if (fs.existsSync(soundsDir)) {
+    fs.mkdirSync(path.join(outDir, "sounds"), { recursive: true });
+    for (const f of fs.readdirSync(soundsDir)) fs.copyFileSync(path.join(soundsDir, f), path.join(outDir, "sounds", f));
+  }
 
   const point = (cls, name, tx, ty, properties) => ({
     id: nextId++,

@@ -153,15 +153,3 @@ test("tickets are single-use and expire", () => {
   assert.equal(consumeTicket(undefined), null);
 });
 
-test("sound is quieter through a wall", () => {
-  const me = { x: 5 * H.TILE, y: 5 * H.TILE };
-  const open = H.computeNearby(H.emptyGrid(H.MAP_W, H.MAP_H), me, [
-    { id: "o", x: me.x + 3 * H.TILE, y: me.y },
-  ]);
-  const walled = H.emptyGrid(H.MAP_W, H.MAP_H);
-  walled.cells[5 * H.MAP_W + 6] = 1;
-  const blocked = H.computeNearby(walled, me, [{ id: "o", x: me.x + 3 * H.TILE, y: me.y }]);
-  assert.ok(Math.abs(blocked[0].volume - open[0].volume / 2) <= 0.01);
-  const far = H.computeNearby(walled, me, [{ id: "f", x: me.x + 20 * H.TILE, y: me.y }]);
-  assert.equal(far.length, 0);
-});

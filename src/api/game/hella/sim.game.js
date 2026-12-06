@@ -1,7 +1,7 @@
 const H = require("./shared");
 const { currentLevel, levelFor } = require("./level.game");
 const { isBa3atiTeam } = require("../engine/rules");
-const { OMDA, KASHIF } = require("./rules.game");
+const { OMDA, JENABU } = require("./rules.game");
 
 // Positions, bodies, cooldowns and chore timers live only in memory: never in
 // Mongo, never under withRoomLock. A restart turns the walk into a meeting.
@@ -55,6 +55,7 @@ class HellaSim {
       chore: null, // { station, at } while holding a chore
       shieldUsed: false,
       lastPrint: null,
+      trailUntil: 0, // a Ba3ati leaves prints until then (set by a kill)
     };
     this.players.set(userId, p);
     return p;
@@ -140,6 +141,7 @@ class HellaSim {
       p.lastAt = now;
       p.chore = null;
       p.lastPrint = null;
+      p.trailUntil = 0;
       p.killReadyAt = now + H.KILL_GRACE_MS;
       if (p.socket) {
         p.socket.emit("teleport", { x: p.x, y: p.y });
@@ -171,6 +173,7 @@ class HellaSim {
       p.alive = true;
       p.chores = [];
       p.chore = null;
+      p.trailUntil = 0;
     }
     this.emitter.toRoom("phase", { phase: "over", endsAt: null });
   }
@@ -190,6 +193,7 @@ class HellaSim {
       chores: p.chores,
       progress: this.match.progress,
       killReadyAt: ba3ati ? p.killReadyAt : null,
+      trailUntil: ba3ati ? p.trailUntil : null,
       now,
     });
   }
@@ -252,10 +256,13 @@ class HellaSim {
     victim.alive = false;
     victim.chore = null;
     killer.killReadyAt = now + H.KILL_COOLDOWN_MS;
+    killer.trailUntil = now + H.TRAIL_MS;
+    killer.lastPrint = null;
     const body = { idx: victim.idx, x: Math.round(victim.x), y: Math.round(victim.y) };
     this.bodies.set(victim.userId, body);
     victim.socket?.emit("died", { x: body.x, y: body.y });
     this.sendMatch(victim, now);
+    this.sendMatch(killer, now);
     return body;
   }
 
@@ -336,7 +343,7 @@ class HellaSim {
       return false;
     }
     p.budget = Math.max(0, p.budget - dist);
-    if (this.walking() && p.alive && isBa3atiTeam(p.roleId)) this.leavePrint(p, x, y, now);
+    if (this.walking() && p.alive && now < p.trailUntil) this.leavePrint(p, x, y, now);
     p.x = x;
     p.y = y;
     // Walking away from a station drops the chore in progress.
@@ -347,7 +354,7 @@ class HellaSim {
     return true;
   }
 
-  /** A footprint every FOOTPRINT_STEP_PX of a living Ba3ati's walk. */
+  /** A footprint every FOOTPRINT_STEP_PX while a Ba3ati's after-kill trail lasts. */
   leavePrint(p, x, y, now) {
     if (!p.lastPrint) p.lastPrint = { x: p.x, y: p.y };
     const last = p.lastPrint;
@@ -379,8 +386,8 @@ class HellaSim {
         for (const body of this.bodies.values()) if (H.inView(me, body)) b.push([body.idx, body.x, body.y]);
         if (b.length) snap.b = b;
       }
-      // Footprints: only a living الكاشف, as [x, y, ageMs, angle].
-      if (this.footprints.length && me.alive && me.roleId === KASHIF) {
+      // Footprints, as [x, y, ageMs, angle]: to a living جنابو, and to the Ba3ati so they see their own trail.
+      if (this.footprints.length && me.alive && (me.roleId === JENABU || isBa3atiTeam(me.roleId))) {
         const f = [];
         for (const s of this.footprints) if (H.inView(me, s)) f.push([s.x, s.y, now - s.at, s.a]);
         if (f.length) snap.f = f;
@@ -420,7 +427,7 @@ function roleName(roleId) {
   if (!roleId) return null;
   if (isBa3atiTeam(roleId)) return "ba3ati";
   if (roleId === OMDA) return "omda";
-  if (roleId === KASHIF) return "kashif";
+  if (roleId === JENABU) return "jenabu";
   return "villager";
 }
 

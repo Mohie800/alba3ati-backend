@@ -224,12 +224,12 @@ test("nobody moves outside the walk; non-match users can't join a match", () => 
   assert.equal(sim.match, null);
 });
 
-test("special roles: الكاشف from 6 players, العمدة from 7", () => {
+test("special roles: جنابو from 6 players, العمدة from 7", () => {
   const count = (n, role) => Object.values(R.dealHellaRoles([...Array(n).keys()].map(String))).filter((r) => r === role).length;
-  assert.equal(count(6, R.KASHIF), 1);
+  assert.equal(count(6, R.JENABU), 1);
   assert.equal(count(6, R.OMDA), 0);
   assert.equal(count(7, R.OMDA), 1);
-  assert.equal(count(15, R.KASHIF), 1);
+  assert.equal(count(15, R.JENABU), 1);
   assert.equal(count(15, R.BA3ATI), 3);
 });
 
@@ -264,29 +264,45 @@ test("العمدة's shield: once per game, next to him; the next kill fails and
   assert.ok(again.ok && !again.shielded, "the shield is gone");
 });
 
-test("الكاشف alone sees fresh Ba3ati footprints, for 10 s", () => {
+test("جنابو sees the Ba3ati's trail only after a kill, while it lasts", () => {
   const { sim, sockets, p } = walkingMatch([
     { id: "b", role: R.BA3ATI },
-    { id: "k", role: R.KASHIF },
+    { id: "j", role: R.JENABU },
     { id: "v", role: R.HELLA_VILLAGER },
+    { id: "w", role: R.HELLA_VILLAGER },
   ]);
   const b = p("b");
-  put(p("k"), b.x, b.y);
-  put(p("v"), b.x, b.y);
+  put(p("j"), b.x, b.y);
+  put(p("w"), b.x, b.y);
   let seq = 0;
-  let { x, y } = b;
-  for (let i = 1; i <= 6; i++) {
-    x += 10;
-    assert.ok(sim.input(sockets.b, { x, y, seq: ++seq }, T0 + i * 100), `step ${i}`);
-  }
-  // Villagers walk without leaving prints.
-  sim.input(sockets.v, { x: p("v").x - 10, y: p("v").y, seq: 1 }, T0 + 100);
-  sim.tick(T0 + 700);
-  const f = sockets.k.last("snap").f;
-  assert.equal(f.length, 3, "10 px steps: a print at 20, 40 and 60 px");
+  let t = T0 + H.KILL_GRACE_MS;
+  const walk = (steps) => {
+    for (let i = 0; i < steps; i++) {
+      t += 100;
+      assert.ok(sim.input(sockets.b, { x: b.x + 10, y: b.y, seq: ++seq }, t), "step");
+    }
+  };
+  walk(6);
+  sim.tick(t);
+  assert.equal(sockets.j.last("snap").f, undefined, "no trail before a kill");
+
+  put(p("v"), b.x + H.TILE, b.y);
+  const k = sim.checkKill("b", p("v").idx, t);
+  assert.ok(k.ok);
+  sim.applyKill(k.killer, k.victim, t);
+  assert.equal(sockets.b.last("match").trailUntil, t + H.TRAIL_MS);
+  walk(6);
+  sim.tick(t);
+  const f = sockets.j.last("snap").f;
+  assert.equal(f.length, 3, "10 px steps after the kill: a print at 20, 40 and 60 px");
   assert.equal(f[0][3], 0, "facing east");
-  assert.equal(sockets.v.last("snap").f, undefined);
-  assert.equal(sockets.b.last("snap").f, undefined);
-  sim.tick(T0 + 600 + H.FOOTPRINT_MS + 1);
-  assert.equal(sockets.k.last("snap").f, undefined, "faded");
+  assert.equal(sockets.b.last("snap").f.length, 3, "the Ba3ati sees their own trail");
+  assert.equal(sockets.w.last("snap").f, undefined, "villagers don't");
+
+  t += H.TRAIL_MS;
+  const before = sim.footprints.length;
+  walk(6);
+  assert.equal(sim.footprints.length, before, "the trail stops after TRAIL_MS");
+  sim.tick(t + H.FOOTPRINT_MS + 1);
+  assert.equal(sockets.j.last("snap").f, undefined, "faded");
 });
