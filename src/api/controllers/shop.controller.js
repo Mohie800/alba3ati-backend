@@ -16,7 +16,7 @@ exports.getItems = async (req, res) => {
 exports.getOwned = async (req, res) => {
   try {
     const user = await User.findById(req.params.userId).select(
-      "ownedFrames frame ownedNameColors nameColor ownedProfilePictures equippedProfilePicture",
+      "ownedFrames frame ownedNameColors nameColor ownedProfilePictures equippedProfilePicture hellaCharacter",
     );
     if (!user) {
       return res
@@ -32,6 +32,7 @@ exports.getOwned = async (req, res) => {
         equippedNameColor: user.nameColor || null,
         ownedProfilePictures: user.ownedProfilePictures || [],
         equippedProfilePicture: user.equippedProfilePicture || null,
+        hellaCharacter: user.hellaCharacter || "man",
       },
     });
   } catch (err) {

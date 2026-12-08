@@ -8,6 +8,7 @@ router.post("/register", authController.register);
 
 // PUT /api/auth/update-name
 router.put("/update-name", authController.updateName);
+router.put("/update-character", authController.updateCharacter);
 
 // GET /api/auth/check-ban?deviceId=xxx
 router.get("/check-ban", authController.checkBan);

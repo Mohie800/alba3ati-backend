@@ -32,6 +32,7 @@ function matchInfo(room) {
       .map((p) => ({
         userId: pidOf(p),
         name: p.player.name || "",
+        character: p.player.hellaCharacter || "man",
         roleId: p.roleId,
         alive: p.status === "alive",
       })),
@@ -146,7 +147,7 @@ async function meetingEnds(io, roomId) {
 async function afterLeave(io, room) {
   const sim = sims.get(room.roomId);
   for (const p of room.players) if (p.status === "dead") sim?.markDead(pidOf(p));
-  const win = decideWinner(room.players.filter((p) => p.player && p.status === "alive"));
+  const win = decideWinner(room.players.filter((p) => p.player && p.status === "alive"), { parity: true });
   if (win) {
     await room.populate(PLAYER_POPULATE);
     await finishGame(io, room, win);

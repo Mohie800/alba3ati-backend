@@ -197,6 +197,11 @@ async function cutout(file, widthPx, mode, tight = false) {
 
 // ---- villager ----
 
+// Other characters, as edits of the man's frames. tall: height against the man's; allCloth: tint the head cover too.
+const CHARACTERS = {
+  w: { src: "woman", tall: 0.96, allCloth: true },
+};
+
 /** Keyed frame, cropped, plus its head width and head centre (for lining frames up). */
 async function figure(file, flip) {
   let k = await key(file);
@@ -232,11 +237,9 @@ const HEAD_W = { down: 46, up: 46, side: 41 };
  * Splits a frame in two: the jalabiya (bright, unsaturated pixels below the face) on its own,
  * so the game can tint it per player, and everything else.
  */
-function splitRobe(buf) {
+function splitRobe(buf, W = FRAME_W, H = FRAME_H, allCloth = false) {
   const base = Buffer.from(buf);
   const robe = Buffer.alloc(buf.length);
-  const W = FRAME_W;
-  const H = FRAME_H;
   const isWhite = (i) => {
     const r = buf[i];
     const g = buf[i + 1];
@@ -254,9 +257,10 @@ function splitRobe(buf) {
   let y = 0;
   while (y < H && whiteIn(y) === 0) y++;
   const turbanTop = y;
-  while (y < H && whiteIn(y) > 6) y++; // turban
-  while (y < H && whiteIn(y) <= 12) y++; // face and neck
-  const robeTop = Math.max(y, turbanTop + 36);
+  while (y < H && whiteIn(y) > W * 0.036) y++; // turban
+  while (y < H && whiteIn(y) <= W * 0.072) y++; // face and neck
+  // allCloth: a tob covers the head too, so all of it takes the colour.
+  const robeTop = allCloth ? 0 : Math.max(y, turbanTop + Math.round(H * 0.16));
   for (let yy = robeTop; yy < H; yy++)
     for (let x = 0; x < W; x++) {
       const i = (yy * W + x) * 4;
@@ -267,9 +271,10 @@ function splitRobe(buf) {
   return { base, robe, robeTop };
 }
 
-async function villagerFrame(file, flip, dir) {
+/** height: scale the figure to this many px instead of by head width (to match another character's frame). */
+async function villagerFrame(file, flip, dir, { height, allCloth } = {}) {
   const { k, bb, hw, hx } = await figure(file, flip);
-  const s = HEAD_W[dir] / hw;
+  const s = height ? height / bb.height : HEAD_W[dir] / hw;
   const fig = await img(k)
     .extract(bb)
     .resize({ width: Math.max(1, Math.round(bb.width * s)) })
@@ -282,7 +287,7 @@ async function villagerFrame(file, flip, dir) {
     .composite([{ input: fig, left: Math.max(0, left), top: Math.max(0, top) }])
     .raw()
     .toBuffer();
-  return splitRobe(canvas);
+  return { ...splitRobe(canvas, FRAME_W, FRAME_H, allCloth), height: fm.height };
 }
 
 async function writeRaw(buf, w, h, file) {
@@ -341,15 +346,30 @@ async function main() {
     "side-step2": ["villager-side-step2.jpg"],
     "side-stand": ["villager-side-stand.jpg"],
   };
+  const manHeight = {};
   for (const [name, [file, flip]] of Object.entries(frames)) {
-    const { base, robe, robeTop } = await villagerFrame(raw(file), flip, name.split("-")[0]);
+    const { base, robe, robeTop, height } = await villagerFrame(raw(file), flip, name.split("-")[0]);
+    manHeight[name] = height;
     await writeRaw(base, FRAME_W, FRAME_H, path.join(spritesDir, `v-${name}.png`));
     await writeRaw(robe, FRAME_W, FRAME_H, path.join(spritesDir, `v-${name}-robe.png`));
     console.log(`v-${name}: robe from y=${robeTop}`);
   }
+  // More characters: the same nine frames, each scaled to a share of the man's height in that frame.
+  for (const [prefix, c] of Object.entries(CHARACTERS)) {
+    if (!fs.existsSync(raw(`${c.src}-down-stand.jpg`))) continue;
+    for (const [name, [file, flip]] of Object.entries(frames)) {
+      const f = raw(file.replace("villager", c.src));
+      const { base, robe } = await villagerFrame(f, flip, name.split("-")[0], { height: manHeight[name] * c.tall, allCloth: c.allCloth });
+      await writeRaw(base, FRAME_W, FRAME_H, path.join(spritesDir, `${prefix}-${name}.png`));
+      await writeRaw(robe, FRAME_W, FRAME_H, path.join(spritesDir, `${prefix}-${name}-robe.png`));
+    }
+    console.log(`${prefix}: 9 frames from ${c.src}`);
+  }
 
   const single = async (src, out, widthPx) => fs.writeFileSync(path.join(spritesDir, out), (await cutout(raw(src), widthPx, "unmix", true)).buf);
   await single("villager-dead-clean.jpg", "body.png", 2 * ART);
+  for (const [prefix, c] of Object.entries(CHARACTERS))
+    if (fs.existsSync(raw(`${c.src}-dead.jpg`))) await single(`${c.src}-dead.jpg`, `body-${prefix}.png`, 2 * ART * c.tall);
   await single("lamp.jpg", "lamp.png", 1.5 * ART);
   await single("drum.jpg", "drum.png", 1.2 * ART);
 
@@ -380,6 +400,29 @@ async function main() {
     await img(k).extract(b).resize(width ? { width } : { height }).png().toFile(path.join(spritesDir, out));
   };
   await trimmed("ghost-down.jpg", "ghost.png", { height: FOOT_Y });
+  for (const [prefix, c] of Object.entries(CHARACTERS))
+    if (fs.existsSync(raw(`${c.src}-ghost.jpg`))) await trimmed(`${c.src}-ghost.jpg`, `ghost-${prefix}.png`, { height: Math.round(FOOT_Y * c.tall) });
+  // Face portraits (app assets, not the pack): the cloth split off for tinting, like the walk frames.
+  const FACE = 256;
+  for (const [who, allCloth] of [["man", false], ...Object.values(CHARACTERS).map((c) => [c.src, c.allCloth])]) {
+    if (!fs.existsSync(raw(`face-${who}.jpg`))) continue;
+    const k = await key(raw(`face-${who}.jpg`));
+    const b = bbox(k, 128);
+    // Square crop from the top of the head, as wide as the figure.
+    const side = Math.min(b.width, k.H - b.top);
+    const left = Math.max(0, Math.min(k.W - side, Math.round(b.left + b.width / 2 - side / 2)));
+    const buf = await img(k).extract({ left, top: b.top, width: side, height: side }).resize(FACE, FACE).raw().toBuffer();
+    const { base, robe } = splitRobe(buf, FACE, FACE, allCloth);
+    await writeRaw(base, FACE, FACE, path.join(spritesDir, `face-${who}.png`));
+    await writeRaw(robe, FACE, FACE, path.join(spritesDir, `face-${who}-cloth.png`));
+    // The cloth's shading as black with alpha: a flat tint under it gives the same result as a multiply (RN can't multiply).
+    const shade = Buffer.alloc(robe.length);
+    for (let i = 0; i < robe.length; i += 4) {
+      const lum = Math.min(1, Math.max(robe[i], robe[i + 1], robe[i + 2]) / 235);
+      shade[i + 3] = Math.round((1 - lum) * robe[i + 3]);
+    }
+    await writeRaw(shade, FACE, FACE, path.join(spritesDir, `face-${who}-shade.png`));
+  }
   await trimmed("fx-kill.jpg", "fx-kill.png", { width: 384 });
   for (const [f, w, keepX] of [["mg-pump-handle", 560], ["mg-jerrycan", 300, 0.84], ["mg-grain-sack", 300], ["mg-goat", 180]])
     await trimmed(`${f}.jpg`, `${f}.png`, { width: w, keepX });

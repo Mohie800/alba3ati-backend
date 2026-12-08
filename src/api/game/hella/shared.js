@@ -38,6 +38,9 @@ const TRAIL_MS = 15000;
 const FOOTPRINT_MS = 10000;
 const FOOTPRINT_STEP_PX = 14;
 const SHIELD_RANGE_TILES = 1.5;
+// A Ba3ati blows out a lamp he stands at, then waits; anyone living can relight it.
+const LAMP_USE_RANGE_TILES = 1.5;
+const LAMP_COOLDOWN_MS = 20000;
 
 // Tile ids of the placeholder tileset (gid = index + 1).
 const GROUND = 1;
@@ -532,6 +535,8 @@ module.exports = {
   FOOTPRINT_MS,
   FOOTPRINT_STEP_PX,
   SHIELD_RANGE_TILES,
+  LAMP_USE_RANGE_TILES,
+  LAMP_COOLDOWN_MS,
   COLLIDE_CELL,
   emptyGrid,
   isSolid,

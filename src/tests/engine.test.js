@@ -260,6 +260,9 @@ test("decideWinner", () => {
   const p = (...roles) => roles.map((roleId) => ({ roleId }));
   assert.equal(R.decideWinner(p("1", "1", "2")), "1");
   assert.equal(R.decideWinner(p("7", "4")), null);
+  assert.equal(R.decideWinner(p("1", "10"), { parity: true }), "1");
+  assert.equal(R.decideWinner(p("1", "10", "10"), { parity: true }), null);
+  assert.equal(R.decideWinner(p("10"), { parity: true }), "2");
   assert.equal(R.decideWinner(p("2", "4")), "2");
   assert.equal(R.decideWinner(p("5")), "3");
   assert.equal(R.decideWinner(p()), "0");

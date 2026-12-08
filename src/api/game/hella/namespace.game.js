@@ -67,6 +67,7 @@ function initHella(io) {
     on("report", actions.report);
     on("drum", actions.drum);
     on("shield", actions.shield);
+    on("lamp", actions.lamp);
     on("choreStart", actions.choreStart);
     on("choreDone", actions.choreDone);
 

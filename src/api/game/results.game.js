@@ -51,7 +51,7 @@ const nightResults = async (io, roomId, voted) => {
         .forEach((p) => (p.night = p.night + 1));
     }
     const alivePlayers = room.players.filter((p) => p.status === "alive");
-    const win = decideWinner(alivePlayers);
+    const win = decideWinner(alivePlayers, { parity: room.mode === "hella" });
 
     if (win) {
       await finishGame(io, room, win);

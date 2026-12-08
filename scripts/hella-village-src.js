@@ -538,7 +538,7 @@ async function main() {
   for (const r of waterRects(weights.get(RIVER)))
     shapes.push({ id: nextId++, name: "river", type: "", x: r.x, y: r.y, width: r.w, height: r.h, rotation: 0, visible: true });
 
-  for (const f of fs.readdirSync(path.join(artDir, "sprites")))
+  for (const f of fs.readdirSync(path.join(artDir, "sprites")).filter((n) => !n.startsWith("face-")))
     fs.copyFileSync(
       path.join(artDir, "sprites", f),
       path.join(outDir, "images", f),

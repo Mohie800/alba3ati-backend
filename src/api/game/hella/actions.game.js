@@ -52,7 +52,7 @@ function kill(io, sim, who, msg, ack) {
     killer.kills = (killer.kills || 0) + 1;
     room.hella.bodies.push({ player: check.victim.userId, x, y, zone: H.zoneAt(sim.level, x, y), at: new Date() });
 
-    const win = decideWinner(room.players.filter((p) => p.player && p.status === "alive"));
+    const win = decideWinner(room.players.filter((p) => p.player && p.status === "alive"), { parity: true });
     if (win) {
       sim.applyKill(check.killer, check.victim);
       await finishGame(io, room, win);
@@ -110,6 +110,11 @@ function shield(_io, sim, who, msg, ack) {
   });
 }
 
+// Lamps live in sim memory only, like cooldowns: no Mongo, no room lock.
+function lamp(_io, sim, who, msg, ack) {
+  replyOf(ack)(sim.useLamp(who.userId, msg && msg.lamp));
+}
+
 function choreStart(_io, sim, who, msg, ack) {
   const ok = sim.choreStart(who.userId, msg && msg.station);
   replyOf(ack)(ok ? { ok, holdMs: H.CHORE_HOLD_MS } : { ok, reason: "not_allowed" });
@@ -138,4 +143,4 @@ function choreDone(io, sim, who, msg, ack) {
   });
 }
 
-module.exports = { kill, report, drum, shield, choreStart, choreDone };
+module.exports = { kill, report, drum, shield, lamp, choreStart, choreDone };

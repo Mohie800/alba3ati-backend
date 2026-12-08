@@ -20,6 +20,7 @@ class HellaSim {
     this.bodies = new Map(); // victim userId -> { idx, x, y }
     this.shields = new Set(); // shielded userIds (mirror of room.hella.shields)
     this.footprints = []; // Ba3ati steps, oldest first: { x, y, a, at }
+    this.lampsOut = new Set(); // indexes into level.lamps; every walk starts with all of them lit
     this.level = currentLevel();
   }
 
@@ -52,6 +53,7 @@ class HellaSim {
       alive: true,
       chores: [],
       killReadyAt: 0,
+      lampReadyAt: 0,
       chore: null, // { station, at } while holding a chore
       shieldUsed: false,
       lastPrint: null,
@@ -114,6 +116,7 @@ class HellaSim {
     for (const m of info.players) {
       const p = this.players.get(m.userId) || this.newPlayer(m.userId, m.name, now);
       p.name = m.name || p.name;
+      p.character = m.character || "man";
       p.roleId = m.roleId;
       p.alive = m.alive;
       p.shieldUsed = (info.shieldUsedBy || []).includes(m.userId);
@@ -132,6 +135,7 @@ class HellaSim {
     this.match.endsAt = endsAt;
     this.bodies.clear();
     this.footprints = [];
+    this.lampsOut.clear();
     let ring = 0;
     for (const p of this.players.values()) {
       const spawn = H.spawnPoint(this.level, ring++);
@@ -143,6 +147,7 @@ class HellaSim {
       p.lastPrint = null;
       p.trailUntil = 0;
       p.killReadyAt = now + H.KILL_GRACE_MS;
+      p.lampReadyAt = 0;
       if (p.socket) {
         p.socket.emit("teleport", { x: p.x, y: p.y });
         this.sendMatch(p, now);
@@ -167,6 +172,7 @@ class HellaSim {
     this.bodies.clear();
     this.shields.clear();
     this.footprints = [];
+    this.lampsOut.clear();
     for (const p of this.players.values()) {
       p.roleId = null;
       p.shieldUsed = false;
@@ -194,6 +200,8 @@ class HellaSim {
       progress: this.match.progress,
       killReadyAt: ba3ati ? p.killReadyAt : null,
       trailUntil: ba3ati ? p.trailUntil : null,
+      lampReadyAt: ba3ati ? p.lampReadyAt : null,
+      lampsOut: [...this.lampsOut],
       now,
     });
   }
@@ -264,6 +272,24 @@ class HellaSim {
     this.sendMatch(victim, now);
     this.sendMatch(killer, now);
     return body;
+  }
+
+  /** A lit lamp: a Ba3ati blows it out (then waits). A dark one: anyone living relights it. */
+  useLamp(userId, i, now = Date.now()) {
+    const p = this.players.get(userId);
+    const lamp = Number.isInteger(i) ? this.level.lamps[i] : null;
+    if (!this.walking() || !p || !p.alive || !lamp) return { ok: false, reason: "not_allowed" };
+    if (!H.withinTiles(p, H.posOf(lamp), H.LAMP_USE_RANGE_TILES)) return { ok: false, reason: "too_far" };
+    if (this.lampsOut.has(i)) {
+      this.lampsOut.delete(i);
+    } else {
+      if (!isBa3atiTeam(p.roleId)) return { ok: false, reason: "not_allowed" };
+      if (now < p.lampReadyAt) return { ok: false, reason: "cooldown", readyAt: p.lampReadyAt };
+      p.lampReadyAt = now + H.LAMP_COOLDOWN_MS;
+      this.lampsOut.add(i);
+    }
+    this.emitter.toRoom("lamps", { out: [...this.lampsOut] });
+    return { ok: true, out: this.lampsOut.has(i), readyAt: isBa3atiTeam(p.roleId) ? p.lampReadyAt : undefined };
   }
 
   bodyNear(userId) {
@@ -397,7 +423,7 @@ class HellaSim {
   }
 
   emitRoster() {
-    const players = [...this.players.values()].map((p) => ({ i: p.idx, id: p.userId, name: p.name }));
+    const players = [...this.players.values()].map((p) => ({ i: p.idx, id: p.userId, name: p.name, c: p.character || "man" }));
     this.emitter.toRoom("roster", { players });
   }
 

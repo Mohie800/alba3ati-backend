@@ -305,14 +305,16 @@ const resolveVote = (state, votes) => {
 };
 
 // "1" Ba3ati, "2" villagers, "3" Abu Janzeer, "0" draw, null = game goes on.
-const decideWinner = (alivePlayers) => {
+// parity (الحلة): the Ba3ati also win once they are as many as everyone else.
+const decideWinner = (alivePlayers, { parity = false } = {}) => {
   const ba3atiCount = alivePlayers.filter((p) => isBa3atiTeam(p.roleId)).length;
   const abuJanzeerCount = alivePlayers.filter((p) => p.roleId === ABU_JANZEER).length;
   const villagersCount = alivePlayers.filter(
     (p) => !isBa3atiTeam(p.roleId) && p.roleId !== ABU_JANZEER,
   ).length;
   if (alivePlayers.length === 1 && abuJanzeerCount === 1) return "3";
-  if (ba3atiCount > 0 && ba3atiCount > villagersCount + abuJanzeerCount) return "1";
+  const others = villagersCount + abuJanzeerCount;
+  if (ba3atiCount > 0 && (ba3atiCount > others || (parity && ba3atiCount === others))) return "1";
   if (villagersCount > 0 && ba3atiCount === 0 && abuJanzeerCount === 0) return "2";
   if (alivePlayers.length === 0) return "0";
   return null;

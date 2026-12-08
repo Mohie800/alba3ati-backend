@@ -12,6 +12,7 @@ const userSchema = new mongoose.Schema({
   // itemId of the equipped shop profile picture. Distinct from `profilePicture`
   // above, which holds the Google account photo URL for google-auth users.
   equippedProfilePicture: { type: String, default: null },
+  hellaCharacter: { type: String, enum: ["man", "woman"], default: "man" }, // who they walk as in الحلة
   coins: { type: Number, default: 0 },
   ownedFrames: [{ type: String }],
   ownedNameColors: [{ type: String }],

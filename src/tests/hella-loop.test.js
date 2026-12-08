@@ -306,3 +306,41 @@ test("جنابو sees the Ba3ati's trail only after a kill, while it lasts", () 
   sim.tick(t + H.FOOTPRINT_MS + 1);
   assert.equal(sockets.j.last("snap").f, undefined, "faded");
 });
+
+test("lamps: a Ba3ati blows one out and waits; anyone living relights; a new walk lights them all", () => {
+  const roomEvents = [];
+  const { sim, sockets, p } = walkingMatch([{ id: "b", role: "1" }, { id: "v", role: R.HELLA_VILLAGER }, { id: "g", role: R.HELLA_VILLAGER, alive: false }]);
+  sim.emitter = { toRoom: (e, d) => roomEvents.push({ e, d }) };
+  const at = H.posOf(L.lamps[0]);
+  const far = H.posOf(L.lamps[1]);
+  for (const id of ["b", "v", "g"]) put(p(id), at.x, at.y + H.TILE);
+
+  assert.equal(sim.useLamp("v", 0, T0).reason, "not_allowed"); // a villager can't put out a lit lamp
+  assert.equal(sim.useLamp("b", 1, T0).reason, "too_far");
+  assert.equal(sim.useLamp("b", 9, T0).reason, "not_allowed");
+  const out = sim.useLamp("b", 0, T0);
+  assert.deepEqual([out.ok, out.out, out.readyAt], [true, true, T0 + H.LAMP_COOLDOWN_MS]);
+  assert.deepEqual(roomEvents.at(-1), { e: "lamps", d: { out: [0] } });
+
+  assert.equal(sim.useLamp("g", 0, T0 + 1).reason, "not_allowed"); // ghosts can't relight
+  const on = sim.useLamp("v", 0, T0 + 1);
+  assert.deepEqual([on.ok, on.out, on.readyAt], [true, false, undefined]);
+  assert.deepEqual(roomEvents.at(-1).d, { out: [] });
+
+  assert.equal(sim.useLamp("b", 0, T0 + 1000).reason, "cooldown");
+  put(p("b"), far.x, far.y + H.TILE);
+  assert.equal(sim.useLamp("b", 1, T0 + H.LAMP_COOLDOWN_MS - 1).reason, "cooldown");
+  assert.equal(sim.useLamp("b", 1, T0 + H.LAMP_COOLDOWN_MS).ok, true);
+  // A late joiner and the Ba3ati's own clock come with the match message.
+  sim.sendMatch(p("v"), T0);
+  sim.sendMatch(p("b"), T0);
+  assert.deepEqual(sockets.v.last("match").lampsOut, [1]);
+  assert.equal(sockets.v.last("match").lampReadyAt, null);
+  assert.equal(sockets.b.last("match").lampReadyAt, T0 + 2 * H.LAMP_COOLDOWN_MS);
+
+  sim.freeze("meeting");
+  assert.equal(sim.useLamp("v", 1, T0).reason, "not_allowed");
+  sim.beginWalk(T0 + 400000, T0 + 200000);
+  assert.equal(sim.lampsOut.size, 0);
+  assert.equal(p("b").lampReadyAt, 0);
+});

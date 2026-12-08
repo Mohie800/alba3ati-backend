@@ -188,6 +188,19 @@ exports.deleteAccount = async (req, res) => {
   }
 };
 
+exports.updateCharacter = async (req, res) => {
+  try {
+    const { userId, character } = req.body;
+    if (!userId || !["man", "woman"].includes(character))
+      return res.status(400).json({ success: false, error: "userId and a valid character are required" });
+    const user = await User.findByIdAndUpdate(userId, { hellaCharacter: character }, { new: true });
+    if (!user) return res.status(404).json({ success: false, error: "User not found" });
+    res.json({ success: true, data: { hellaCharacter: user.hellaCharacter } });
+  } catch (error) {
+    res.status(500).json({ success: false, error: "Failed to update character" });
+  }
+};
+
 exports.updateName = async (req, res) => {
   try {
     const { userId, name } = req.body;
