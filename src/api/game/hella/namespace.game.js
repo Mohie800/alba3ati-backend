@@ -78,8 +78,40 @@ function initHella(io) {
   });
 }
 
+// Client-reported strings go to the log: keep them short and printable.
+const clip = (v, n = 40) => (typeof v === "string" ? v.replace(/[^\w.:\- ]/g, "").slice(0, n) : undefined);
+const num = (v) => (Number.isFinite(v) ? Math.round(v * 100) / 100 : undefined);
+const LOG_EVERY_MS = 20000;
+
+/** At most one line per socket and kind every LOG_EVERY_MS: a stuck client retries every few seconds. */
+function logOnce(socket, kind, line) {
+  const now = Date.now();
+  socket.hellaLogAt = socket.hellaLogAt || {};
+  if (now - (socket.hellaLogAt[kind] || 0) < LOG_EVERY_MS) return;
+  socket.hellaLogAt[kind] = now;
+  console.warn(line);
+}
+
 /** Main-namespace handlers: /hella tickets, pack readiness, and the host picking the mode. */
 function registerMainHandlers(io, socket) {
+  // A client's village didn't load: which step, and which app build (no ack, old servers ignore it).
+  socket.on("hellaStuck", (arg) => {
+    const a = arg && typeof arg === "object" ? arg : {};
+    const info = {
+      user: socket.playerId || null,
+      room: socket.gameRoomId || null,
+      step: clip(a.step, 24),
+      update: clip(a.update),
+      app: clip(a.app, 12),
+      n: num(a.n),
+      load: num(a.load),
+      net: clip(a.net, 12),
+      pack: clip(a.pack, 12),
+      ticket: clip(a.ticket, 16),
+    };
+    logOnce(socket, `stuck:${info.step}`, `[hella] stuck ${JSON.stringify(info)}`);
+  });
+
   // The client finished downloading (and verifying) a content pack.
   socket.on("hellaReady", (arg, ack) => {
     const reply = typeof ack === "function" ? ack : () => {};
@@ -96,6 +128,7 @@ function registerMainHandlers(io, socket) {
     if (typeof ack !== "function") return;
     if (!config.hellaEnabled) return ack({ ok: false, reason: "disabled" });
     if (!socket.gameRoomId || !socket.playerId || socket.isSpectator) {
+      logOnce(socket, "ticket", `[hellaTicket] refused not_seated user=${socket.playerId || "-"} spectator=${!!socket.isSpectator}`);
       return ack({ ok: false, reason: "not_seated" });
     }
     try {
