@@ -18,8 +18,9 @@ const T = H.TILE;
 const ART = 128; // art px per tile
 const K = T / ART; // world px per art px
 const SPLAT = 8; // ground blend texels per tile
-const W = 64;
-const HT = 48;
+const W = 128;
+const HT = 96;
+const MINIMAP_K = 0.375; // minimap px per world px: 1536×1152, sharp enough for pinch zoom
 const [artDir, outDir] = process.argv.slice(2);
 const previewAt = process.argv.indexOf("--preview");
 const previewFile = previewAt > 0 ? process.argv[previewAt + 1] : null;
@@ -34,114 +35,207 @@ const pieces = JSON.parse(
 );
 // ---- layout (tile units; foot = y of the line where the piece meets the ground; then the station it serves) ----
 
+// Stand-in = an existing piece holding the place of art that isn't drawn yet (see plans/hella-big-map.md).
 const PROPS = [
-  // السوق
-  ["stall-pots", 41, 10, "souq"],
-  ["stall-spices", 47.5, 10],
-  // الطاحونة
-  ["mill", 10.5, 9, "mill"],
-  // الزريبة
-  ["zariba", 20, 41, "zariba"],
-  // الدونكي
-  ["dunki", 49.5, 24, "dunki"],
-  // المقابر
-  ["graves", 6, 40],
-  ["graves", 12.5, 40.5],
-  ["graves", 6.5, 44.5],
-  ["graves", 13, 45],
-  ["tree-neem", 16.5, 38],
   // الديوان: the ring centred on the drum
-  ["diwan", 32.5, 24.5 + 242 / 2 / T],
-  // شط النيل
-  ["felucca", 56.5, 10],
-  ["felucca", 56, 36],
-  ["palm", 52.5, 4],
-  ["palm", 55.5, 19],
-  ["palm", 52, 31],
-  ["palm", 55, 45],
-  // houses
-  ["house-large", 21, 7],
-  ["house-small", 30.5, 6],
-  ["house-small", 4.5, 5],
-  ["house-small", 3.8, 14],
-  ["house-large", 13, 17],
-  ["house-small", 30, 13],
-  ["house-small", 4.6, 25.5],
-  ["house-large", 13, 28],
-  ["house-small", 3.9, 34],
-  ["house-small", 30, 37],
-  ["house-large", 39, 41],
-  ["house-small", 28, 45],
-  ["house-large", 47, 19],
-  ["house-small", 45, 31],
-  ["house-small", 50, 41],
-  // walls, trees, beds
-  ["wall-h", 13, 21],
-  ["wall-h-alt", 22, 33],
-  ["wall-v", 24.5, 45],
-  ["tree-neem", 36.5, 8],
-  ["tree-neem", 6, 21],
-  ["tree-neem", 45, 37],
-  ["palm", 22, 15],
-  ["palm", 41.5, 32],
-  ["palm", 2.5, 30],
-  ["palm", 34.5, 46],
-  ["angareeb", 7, 17],
-  ["angareeb", 34, 8],
-  ["angareeb", 47, 33],
-  ["angareeb", 17.5, 30],
-  ["tree-neem", 20.5, 24],
-  ["palm", 21.5, 29],
-  ["angareeb", 19.5, 26.5],
-  ["palm", 41, 21.5],
-  ["tree-neem", 24.5, 11],
-  ["palm", 35.5, 34.5],
-  ["palm", 54.5, 28.5],
-  ["palm", 53.5, 13],
-  ["angareeb", 25, 39],
-  ["tree-neem", 60, 2],
-  ["palm", 17.5, 47.5],
-  ["palm", 46, 47.5],
-  // lived-in details
-  ["zir", 19.6, 17.2],
-  ["zir", 34.6, 37],
-  ["zir", 8.2, 5.2],
-  ["rakuba", 25.5, 20],
-  ["firewood", 36.5, 18],
-  ["well", 15.2, 32.6],
-  ["donkey-cart", 10.5, 31.2],
-  ["baskets", 26.2, 9.4],
-  ["bush", 7.5, 9.8],
-  ["bush", 25.5, 46.6],
-  ["bush", 52.6, 36.8],
-  ["bush", 28.5, 15.2],
-  ["bush", 41.5, 46.5],
-  ["rocks", 5.2, 19.6],
-  ["rocks", 44.2, 44.5],
-  ["rocks", 38.2, 4.2],
-  ["rocks", 50.6, 2.6],
+  ["diwan", 60.5, 48.5 + 242 / 2 / T],
+  // السوق: two rows of stalls round a market square
+  ["stall-spices", 70, 12],
+  ["stall-pots", 76, 12],
+  ["stall-pots", 82.5, 12, "souq"],
+  ["stall-spices", 89, 12],
+  ["stall-pots", 95, 12],
+  ["stall-pots", 70, 20],
+  ["stall-spices", 76.5, 20],
+  ["stall-pots", 89, 20],
+  ["stall-spices", 95, 20],
+  ["baskets", 85.5, 16.5],
+  ["donkey-cart", 101, 15],
+  // الطاحونة
+  ["mill", 19, 16, "mill"],
+  ["firewood", 25.5, 18],
+  ["baskets", 13, 17.5],
+  // الزريبة
+  ["zariba", 16, 48, "zariba"],
+  ["well", 24, 43],
+  // الدونكي
+  ["dunki", 100, 50, "dunki"],
+  // المشرع: boats on the river, the landing on the bank
+  ["felucca", 117, 31],
+  ["felucca", 118.5, 38],
+  ["baskets", 108, 31.5],
+  // المقابر
+  ["graves", 9.5, 75],
+  ["graves", 19.5, 75.5],
+  ["graves", 10, 86],
+  ["graves", 20, 86.5],
+  ["graves", 15, 93],
+  ["tree-neem", 27, 74],
+  ["tree-neem", 4, 81],
+  // الفرن (stand-in: rakuba for the oven)
+  ["rakuba", 40, 74],
+  ["firewood", 45, 75.5],
+  ["zir", 35.5, 75],
+  // الخلوة (stand-in: house-large for the khalwa), its water jar, its yard
+  ["house-large", 57, 80, "khalwa"],
+  ["zir", 64.5, 81],
+  ["angareeb", 55, 85.5],
+  ["angareeb", 61, 86],
+  // الجروف (stand-ins: well for the saqia, bushes for the crops)
+  ["well", 111, 70],
+  ["baskets", 93, 70.5],
+  ["bush", 97, 74],
+  ["bush", 103, 75],
+  ["bush", 95, 81],
+  ["bush", 101, 82],
+  ["bush", 107, 83],
+  ["bush", 94, 88],
+  ["bush", 100, 89],
+  ["bush", 106, 90],
+  // houses: blocks round the plaza, narrow alleys between them
+  ["house-large", 38, 11],
+  ["house-small", 48.5, 10.5],
+  ["house-small", 37, 20],
+  ["house-large", 48, 22],
+  ["house-small", 33.5, 36],
+  ["house-small", 43.5, 37],
+  ["house-large", 38.5, 44],
+  ["house-large", 35, 58],
+  ["house-small", 45.5, 57.5],
+  ["house-small", 37, 65],
+  ["house-small", 73, 37],
+  ["house-large", 83.5, 38],
+  ["house-small", 74.5, 43.5],
+  ["house-small", 79, 57],
+  ["house-small", 89, 57.5],
+  ["house-large", 75, 76],
+  ["house-small", 83, 83.5],
+  ["house-small", 73, 88],
+  ["house-small", 4.5, 6],
+  ["house-large", 6, 28],
+  ["house-small", 4, 63],
+  ["house-small", 112, 6],
+  ["house-large", 30, 92],
+  ["house-small", 16, 27],
+  ["house-small", 9, 35],
+  ["house-large", 19, 36.5],
+  ["house-small", 62, 12],
+  ["house-small", 59, 21],
+  ["house-small", 96, 36],
+  ["house-large", 15, 62],
+  ["house-small", 13, 70],
+  ["house-small", 23, 69],
+  ["house-small", 86, 77],
+  ["house-large", 84, 92],
+  ["house-small", 42, 88],
+  // walls that close off alleys
+  ["wall-h", 28, 29],
+  ["wall-h-alt", 52, 67],
+  ["wall-v", 67.5, 88],
+  ["wall-h", 96, 41],
+  // trees, palms along the river, beds, lived-in details
+  ["palm", 108.5, 8],
+  ["palm", 110, 18],
+  ["palm", 107, 25],
+  ["palm", 109, 45],
+  ["palm", 106.5, 55],
+  ["palm", 109, 62],
+  ["palm", 103, 6],
+  ["palm", 99, 24],
+  ["palm", 27, 38],
+  ["palm", 52, 38],
+  ["palm", 68, 38],
+  ["palm", 52, 60],
+  ["palm", 69, 61],
+  ["palm", 48, 92],
+  ["palm", 3, 40],
+  ["palm", 30, 52],
+  ["tree-neem", 60, 4],
+  ["tree-neem", 27, 8],
+  ["tree-neem", 8, 57],
+  ["tree-neem", 88, 46],
+  ["tree-neem", 64, 70],
+  ["tree-neem", 90, 30],
+  ["tree-neem", 122, 3],
+  ["angareeb", 19, 29],
+  ["angareeb", 53, 28],
+  ["angareeb", 88, 64],
+  ["angareeb", 25, 62],
+  ["zir", 44, 25],
+  ["zir", 79, 44],
+  ["rakuba", 63, 30],
+  ["donkey-cart", 32, 30.5],
+  ["bush", 15, 9],
+  ["bush", 56, 15],
+  ["bush", 66, 94],
+  ["bush", 3, 70],
+  ["rocks", 10, 38],
+  ["rocks", 84, 70],
+  ["rocks", 76, 4],
+  ["rocks", 104, 32],
 ];
 
-const STATION_LABELS = { dunki: "الدونكي", mill: "الطاحونة", souq: "السوق", zariba: "الزريبة" };
+const STATION_LABELS = {
+  dunki: "الدونكي",
+  mill: "الطاحونة",
+  souq: "السوق",
+  zariba: "الزريبة",
+  khalwa: "الخلوة",
+  graves: "المقابر",
+  mashra3: "المشرع",
+};
 // The use point is the tile just in front of the station's prop, so Use only lights up at the prop itself.
-const STATIONS = PROPS.filter((p) => p[3]).map(([, cx, foot, id]) => ({
-  id,
-  label: STATION_LABELS[id],
-  tx: Math.floor(cx),
-  ty: Math.floor(foot),
-}));
-const DRUM = { tx: 32, ty: 24 };
+const STATIONS = [
+  ...PROPS.filter((p) => p[3]).map(([, cx, foot, id]) => ({ id, tx: Math.floor(cx), ty: Math.floor(foot) })),
+  // No prop yet: the graveyard lantern, and the landing where the boats are tied.
+  { id: "graves", tx: 15, ty: 80 },
+  { id: "mashra3", tx: 111, ty: 34 },
+].map((s) => ({ ...s, label: STATION_LABELS[s.id] }));
+const DRUM = { tx: 60, ty: 48 };
 const LAMPS = [
-  { tx: 35, ty: 21, r: 5 },
-  { tx: 38, ty: 12, r: 4 },
-  { tx: 52, ty: 26, r: 4 },
+  { tx: 60, ty: 37, r: 5 },
+  { tx: 60, ty: 61, r: 5 },
+  { tx: 46, ty: 48, r: 4 },
+  { tx: 75, ty: 48, r: 4 },
+  { tx: 72, ty: 26, r: 4 },
+  { tx: 83, ty: 16, r: 5 },
+  { tx: 93, ty: 47, r: 4 },
+  { tx: 59, ty: 72, r: 4 },
+  { tx: 80, ty: 65, r: 4 },
+  { tx: 106, ty: 36, r: 4 },
+  { tx: 33, ty: 25, r: 4 },
+  { tx: 17, ty: 80, r: 3 },
 ];
 const ZONES = [
-  { name: "الديوان", tx: 32, ty: 24, r: 8 },
-  { name: "المقابر", tx: 9, ty: 42, r: 7 },
-  { name: "شط النيل", tx: 56, ty: 10, r: 6 },
-  { name: "شط النيل", tx: 56, ty: 38, r: 6 },
-  ...STATIONS.map((s) => ({ name: s.label, tx: s.tx, ty: s.ty, r: 6 })),
+  { name: "الديوان", tx: 60, ty: 48, r: 9 },
+  { name: "السوق", tx: 83, ty: 16, r: 13 },
+  { name: "الطاحونة", tx: 19, ty: 15, r: 8 },
+  { name: "الزريبة", tx: 16, ty: 47, r: 8 },
+  { name: "الدونكي", tx: 100, ty: 49, r: 6 },
+  { name: "المشرع", tx: 112, ty: 34, r: 7 },
+  { name: "المقابر", tx: 15, ty: 83, r: 12 },
+  { name: "الفرن", tx: 40, ty: 74, r: 6 },
+  { name: "الخلوة", tx: 59, ty: 81, r: 8 },
+  { name: "الجروف", tx: 100, ty: 80, r: 13 },
+  { name: "شط النيل", tx: 113, ty: 12, r: 8 },
+  { name: "شط النيل", tx: 112, ty: 58, r: 8 },
+];
+// Long chores: steps in order. The server doesn't read these yet ("step" places are ignored by levelFromTiled).
+const STEPS = [
+  ["water", "املا من البحر", 113, 43],
+  ["water", "كُب في زير الخلوة", 64, 82],
+  ["lamps", "فانوس السوق 1", 69, 9],
+  ["lamps", "فانوس السوق 2", 82, 7],
+  ["lamps", "فانوس السوق 3", 95, 9],
+  ["lamps", "فانوس السوق 4", 96, 23],
+  ["canal", "شغّل الساقية", 110, 71],
+  ["canal", "الجدول الأول", 104, 78],
+  ["canal", "الجدول التاني", 98, 85],
+  ["canal", "الجدول التالت", 95, 90],
+  ["bread", "خت العجين في الفرن", 40, 75],
+  ["grind", "اطحن العيش", 19, 16],
+  ["fodder", "شيل العلف", 93, 71],
+  ["fodder", "ودّي العلف للزريبة", 21, 51],
 ];
 
 // ---- ground and walls ----
@@ -164,16 +258,22 @@ const LAYERS = [
 
 // Worn footpaths in tile coordinates, smoothed into curves; drawn under the plaza, bank and graves.
 const PATHS = [
-  // plaza → الطاحونة
-  [[25.5, 13.5], [21, 12], [16, 10.4], [11, 9.8]],
-  // plaza → الزريبة gate, around the south houses
-  [[29, 29.5], [27.5, 33.6], [25, 35], [23.4, 37.2], [23.2, 40.2], [21, 42]],
-  // plaza → الدونكي
-  [[39.5, 26], [44, 25.4], [49.5, 25]],
-  // السوق → the boats on the river
-  [[46, 11.5], [50, 10.8], [53.5, 10]],
-  // الدونكي → the south boat
-  [[50, 25.5], [51.8, 29.5], [53, 33], [54.5, 35.5]],
+  // plaza → السوق
+  [[60, 40], [60, 30], [67, 27.5], [75, 25.5]],
+  // plaza → الزريبة
+  [[51, 48.5], [40, 48.5], [29, 49], [22, 51.5]],
+  // plaza → الخلوة
+  [[60, 57], [60, 66], [60, 74], [61, 79]],
+  // plaza → الدونكي → the bank
+  [[69, 48.5], [84, 48.5], [96, 49], [106, 47], [112, 44.5]],
+  // السوق road → الطاحونة
+  [[60, 30], [46, 29.5], [33, 26.5], [24, 19]],
+  // الخلوة road → الفرن → المقابر
+  [[60, 70], [47, 72.5], [36, 77], [26, 80], [18, 81]],
+  // plaza → الجروف
+  [[68, 55], [79, 62], [89, 69], [96, 72]],
+  // السوق → المشرع
+  [[96, 25], [102, 29], [109, 33]],
 ];
 
 /** 0..255 path weight per splat texel: soft edges, width wandering along the path. */
@@ -261,7 +361,7 @@ function scatterGrass(placed, ground) {
       const h = spec.px[1] / ART;
       return x < p.cx - w / 2 - 0.6 || x > p.cx + w / 2 + 0.6 || y < p.foot - h - 0.3 || y > p.foot + 1;
     });
-  for (let tries = 0; tries < 2000 && out.length < 40; tries++) {
+  for (let tries = 0; tries < 8000 && out.length < 160; tries++) {
     const x = 1.5 + rand() * (W - 3);
     const y = 1.5 + rand() * (HT - 3);
     const sandAround = [-1, 0, 1].every((dy) => [-1, 0, 1].every((dx) => ground[(Math.floor(y) + dy) * W + Math.floor(x) + dx] === SAND));
@@ -276,14 +376,17 @@ function buildGround() {
   const inEllipse = (x, y, cx, cy, rx, ry) =>
     ((x + 0.5 - cx) / rx) ** 2 + ((y + 0.5 - cy) / ry) ** 2 <= 1;
   for (let y = 0; y < HT; y++) {
-    const wobble = Math.round(Math.sin(y / 4) + Math.sin(y / 9 + 1));
+    const wobble = Math.round(1.6 * Math.sin(y / 7) + Math.sin(y / 15 + 1));
     for (let x = 0; x < W; x++) {
       let t = SAND;
-      if (inEllipse(x, y, 32.5, 24.5, 9, 7.5)) t = PLAZA;
-      if (inEllipse(x, y, 44.5, 9.5, 8.5, 5)) t = PLAZA;
-      if (inEllipse(x, y, 9.5, 42, 9, 6.5)) t = GRAVES;
-      if (x >= 54 + wobble) t = BANK;
-      if (x >= 58 + wobble) t = RIVER;
+      if (inEllipse(x, y, 60.5, 48.5, 9.5, 8)) t = PLAZA;
+      if (inEllipse(x, y, 83, 16, 17, 8.5)) t = PLAZA;
+      if (inEllipse(x, y, 59, 82, 7.5, 6)) t = PLAZA;
+      if (inEllipse(x, y, 15, 84, 13, 11)) t = GRAVES;
+      // الجروف: the river's soil, farmed down to the water.
+      if (inEllipse(x, y, 104, 82, 11, 12)) t = BANK;
+      if (x >= 112 + wobble) t = BANK;
+      if (x >= 117 + wobble) t = RIVER;
       g[y * W + x] = t;
     }
   }
@@ -535,6 +638,23 @@ async function main() {
   const drumX = H.tileCenter(DRUM.tx);
   const drumY = H.tileCenter(DRUM.ty);
   shapes.push({ id: nextId++, name: "drum", type: "", x: drumX - 14, y: drumY - 8, width: 28, height: 14, rotation: 0, visible: true });
+  const boxes = placed
+    .filter((p) => !pieces[p.name].flat)
+    .map((p) => {
+      const pts = footprint(p).flat();
+      if (!pts.length) return null;
+      const xs = pts.map((q) => q.x);
+      const ys = pts.map((q) => q.y);
+      return { p, x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys) };
+    })
+    .filter(Boolean);
+  for (let i = 0; i < boxes.length; i++)
+    for (let j = i + 1; j < boxes.length; j++) {
+      const a = boxes[i];
+      const b = boxes[j];
+      if (a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1)
+        console.log(`overlap: ${a.p.name} (${a.p.cx}, ${a.p.foot}) and ${b.p.name} (${b.p.cx}, ${b.p.foot})`);
+    }
   for (const r of waterRects(weights.get(RIVER)))
     shapes.push({ id: nextId++, name: "river", type: "", x: r.x, y: r.y, width: r.w, height: r.h, rotation: 0, visible: true });
 
@@ -580,6 +700,12 @@ async function main() {
     ...STATIONS.map((s) =>
       point("station", s.id, s.tx, s.ty, [
         { name: "label", type: "string", value: s.label },
+      ]),
+    ),
+    ...STEPS.map(([chore, label, tx, ty], i) =>
+      point("step", chore, tx, ty, [
+        { name: "order", type: "int", value: STEPS.slice(0, i).filter((s) => s[0] === chore).length + 1 },
+        { name: "label", type: "string", value: label },
       ]),
     ),
   ];
@@ -693,12 +819,15 @@ async function main() {
 
   const level = H.levelFromTiled(tiled);
   const problems = H.checkLevel(level);
+  for (const [chore, label, tx, ty] of STEPS) {
+    if (!H.canStand(level.collide, H.tileCenter(tx), H.tileCenter(ty))) problems.push(`step ${chore} "${label}" is not on open ground`);
+  }
   fs.writeFileSync(path.join(outDir, "map.tmj"), JSON.stringify(tiled));
   console.log(
     `village: ${placed.length} pieces, ${shapes.length} collision shapes, ${artTiles.length} art images`,
   );
   if (problems.length) console.log(`PROBLEMS:\n  - ${problems.join("\n  - ")}`);
-  const mini = await paintMap(placed, level, 0.5);
+  const mini = await paintMap(placed, level, MINIMAP_K);
   await sharp(mini.base).composite(mini.layers).png().toFile(path.join(outDir, "images", "minimap.png"));
   if (previewFile) await preview(placed, level);
 }
@@ -777,10 +906,11 @@ async function preview(placed, level) {
     left: Math.round(H.tileCenter(t.tx) * k - size / 2),
     top: Math.round(H.tileCenter(t.ty) * k - size / 2),
   });
-  for (const s of level.stations)
-    layers.push(
-      await dot(s, null, 28, path.join(outDir, "images", `icon-${s.id}.png`)),
-    );
+  for (const s of level.stations) {
+    const icon = path.join(outDir, "images", `icon-${s.id}.png`);
+    layers.push(fs.existsSync(icon) ? await dot(s, null, 28, icon) : await dot(s, "#f0b14a", 20));
+  }
+  for (const [, , tx, ty] of STEPS) layers.push(await dot({ tx, ty }, "#2c64c9", 16));
   layers.push(
     await dot(level.drum, null, 40, path.join(outDir, "images", "drum.png")),
   );
