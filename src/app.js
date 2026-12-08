@@ -21,6 +21,14 @@ const startServer = async () => {
   // Routes
   app.use("/api", require("./api/routes"));
 
+  // Local testing: POST /dev/end-phase/<roomId> ends the running phase now. Needs DEV_END_PHASE=1; never in production.
+  if (process.env.NODE_ENV !== "production" && process.env.DEV_END_PHASE === "1") {
+    app.post("/dev/end-phase/:roomId", (req, res) => {
+      const phase = require("./api/game/timer.game").endPhaseNow(io, req.params.roomId);
+      res.json({ ok: !!phase, phase });
+    });
+  }
+
   // Error handling middleware
   app.use((err, req, res, next) => {
     console.error(err.stack);

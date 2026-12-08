@@ -11,7 +11,11 @@ const HELLA_MIN_PLAYERS = 6;
 // HELLA_WALK_TIME lengthens the walk phase for local testing only.
 const WALK_TIME = (process.env.NODE_ENV !== "production" && Number(process.env.HELLA_WALK_TIME)) || 180;
 const MEETING_TIME = 7;
-const HELLA_DISCUSSION_TIME = 90;
+const HELLA_DISCUSSION_TIME = 180;
+// Everyone declares a role in discussion: 3 min, plus 30 s for each living player above the minimum.
+const DISCUSSION_SEC_PER_PLAYER = 30;
+const discussionTimeFor = (alive) =>
+  HELLA_DISCUSSION_TIME + DISCUSSION_SEC_PER_PLAYER * Math.max(0, alive - HELLA_MIN_PLAYERS);
 const CHORES_PER_PLAYER = 3;
 
 const ba3atiCountFor = (n) => (n >= 12 ? 3 : n >= 8 ? 2 : 1);
@@ -69,6 +73,7 @@ module.exports = {
   WALK_TIME,
   MEETING_TIME,
   HELLA_DISCUSSION_TIME,
+  discussionTimeFor,
   CHORES_PER_PLAYER,
   ba3atiCountFor,
   specialsFor,

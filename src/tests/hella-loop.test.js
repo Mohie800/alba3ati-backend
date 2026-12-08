@@ -344,3 +344,11 @@ test("lamps: a Ba3ati blows one out and waits; anyone living relights; a new wal
   assert.equal(sim.lampsOut.size, 0);
   assert.equal(p("b").lampReadyAt, 0);
 });
+
+test("discussion time: 3 min, plus 30 s for each living player above the minimum", () => {
+  assert.equal(R.discussionTimeFor(3), 180);
+  assert.equal(R.discussionTimeFor(6), 180);
+  assert.equal(R.discussionTimeFor(7), 210);
+  assert.equal(R.discussionTimeFor(12), 360);
+  assert.equal(R.discussionTimeFor(20), 600);
+});

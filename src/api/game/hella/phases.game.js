@@ -136,7 +136,8 @@ async function walkEnds(io, roomId) {
 async function meetingEnds(io, roomId) {
   const room = await Room.findOne({ roomId }).populate(PLAYER_POPULATE);
   if (!room || room.status !== "playing" || room.gamePhase !== "meeting") return;
-  setPhase(room, "discussion", room.discussionTime || R.HELLA_DISCUSSION_TIME);
+  room.discussionTime = R.discussionTimeFor(room.players.filter((p) => p.player && p.status === "alive").length);
+  setPhase(room, "discussion", room.discussionTime);
   await room.save();
   emitPhase(io, room);
   startPhaseTimer(io, room);

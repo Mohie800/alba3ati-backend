@@ -123,6 +123,15 @@ const fire = (io, roomId, timer) => {
   );
 };
 
+// Local testing only (see app.js): ends the room's running phase now, as if its deadline had passed.
+exports.endPhaseNow = (io, roomId) => {
+  const timer = activeTimers.get(roomId);
+  if (!timer) return null;
+  clearTimeout(timer.timeoutId);
+  fire(io, roomId, timer);
+  return timer.phase;
+};
+
 exports.cancelTimer = (roomId) => {
   const timer = activeTimers.get(roomId);
   if (timer) {
