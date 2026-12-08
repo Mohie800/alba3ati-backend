@@ -408,10 +408,21 @@ async function main() {
     if (!fs.existsSync(raw(`face-${who}.jpg`))) continue;
     const k = await key(raw(`face-${who}.jpg`));
     const b = bbox(k, 128);
-    // Square crop from the top of the head, as wide as the figure.
-    const side = Math.min(b.width, k.H - b.top);
-    const left = Math.max(0, Math.min(k.W - side, Math.round(b.left + b.width / 2 - side / 2)));
-    const buf = await img(k).extract({ left, top: b.top, width: side, height: side }).resize(FACE, FACE).raw().toBuffer();
+    // Square crop on the head: centred on the upper half's middle column, so the face sits mid-circle.
+    let sx = 0;
+    let n = 0;
+    for (let y = b.top; y < b.top + b.height * 0.5; y++)
+      for (let x = b.left; x < b.left + b.width; x++)
+        if (k.data[(y * k.W + x) * 4 + 3] > 128) {
+          sx += x;
+          n++;
+        }
+    const cx = n ? sx / n : b.left + b.width / 2;
+    const side = Math.round(Math.min(b.width * 0.94, k.H - b.top));
+    const left = Math.max(0, Math.min(k.W - side, Math.round(cx - side / 2)));
+    // A little air above the head, so it doesn't touch the ring.
+    const top = Math.max(0, Math.round(b.top - side * 0.07));
+    const buf = await img(k).extract({ left, top, width: side, height: side }).resize(FACE, FACE).raw().toBuffer();
     const { base, robe } = splitRobe(buf, FACE, FACE, allCloth);
     await writeRaw(base, FACE, FACE, path.join(spritesDir, `face-${who}.png`));
     await writeRaw(robe, FACE, FACE, path.join(spritesDir, `face-${who}-cloth.png`));

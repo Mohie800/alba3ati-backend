@@ -1,16 +1,20 @@
 const Room = require("../models/room.model");
+const config = require("../../config/config");
+
+// Sockets of builds that can play الحلة sit in this socket.io room (joined on connect).
+const HELLA_CAPABLE_ROOM = "cap:hella";
 
 // Public rooms list: only what the public-rooms screen renders.
-const getActiveRooms = async () => {
+// hella: include الحلة rooms; only for builds that can enter them.
+const getActiveRooms = async ({ hella = false } = {}) => {
   const rooms = await Room.find(
     {
       status: { $in: ["waiting", "playing"] },
       isPublic: true,
       isQuickPlay: { $ne: true },
-      // الحلة rooms are joined by code only, so older apps never see one they can't enter.
-      mode: { $ne: "hella" },
+      ...(hella && config.hellaEnabled ? {} : { mode: { $ne: "hella" } }),
     },
-    "roomId host status gamePhase isPublic isQuickPlay players.player createdAt",
+    "roomId host status gamePhase mode isPublic isQuickPlay players.player createdAt",
   )
     .populate({
       path: "players.player",
@@ -31,7 +35,9 @@ let pendingTimer = null;
 const broadcastNow = async (io) => {
   lastBroadcastAt = Date.now();
   try {
-    io.emit("roomsUpdate", await getActiveRooms());
+    const all = await getActiveRooms({ hella: true });
+    io.to(HELLA_CAPABLE_ROOM).emit("roomsUpdate", all);
+    io.except(HELLA_CAPABLE_ROOM).emit("roomsUpdate", all.filter((r) => r.mode !== "hella"));
   } catch (err) {
     console.error("[roomsUpdate] broadcast failed:", err);
   }
@@ -46,4 +52,4 @@ const broadcastRoomsUpdate = (io) => {
   }, wait);
 };
 
-module.exports = { getActiveRooms, broadcastRoomsUpdate };
+module.exports = { getActiveRooms, broadcastRoomsUpdate, HELLA_CAPABLE_ROOM };

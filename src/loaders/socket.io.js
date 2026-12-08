@@ -367,6 +367,7 @@ module.exports = (server) => {
   io.on("connection", (socket) => {
     console.log("New client connected");
     updatePeakConcurrent(io.engine.clientsCount);
+    if (hellaCapable(socket)) socket.join(require("../api/game/roomsList").HELLA_CAPABLE_ROOM);
 
     // Track which room this socket is in and who they are
     socket.gameRoomId = null;
