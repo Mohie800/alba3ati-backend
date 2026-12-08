@@ -306,15 +306,23 @@ class HellaSim {
     return !!(this.walking() && p && p.alive && H.withinTiles(p, H.posOf(this.level.drum), H.DRUM_RANGE_TILES));
   }
 
-  /** Ghosts may do chores too, so a death never makes the chore win impossible. */
+  /** Ghosts may do chores too, so a death never makes the chore win impossible. Returns null or the refusal reason. */
   choreStart(userId, stationId, now = Date.now()) {
     const p = this.players.get(userId);
     const s = H.stationById(this.level, stationId);
-    if (!this.walking() || !p || !s) return false;
+    if (!this.walking() || !p || !s) return "not_allowed";
     const chore = p.chores.find((c) => c.station === stationId);
-    if (!chore || chore.done || !H.withinTiles(p, H.posOf(s), H.CHORE_RANGE_TILES)) return false;
+    if (!chore) return "not_allowed";
+    if (chore.done) return "done";
+    if (!H.withinTiles(p, H.posOf(s), H.CHORE_RANGE_TILES)) return "too_far";
     p.chore = { station: stationId, at: now };
-    return true;
+    return null;
+  }
+
+  /** Resends a player's match state, e.g. chores done here that their client missed. */
+  resendMatch(userId) {
+    const p = this.players.get(userId);
+    if (p && this.match) this.sendMatch(p);
   }
 
   choreReady(userId, stationId, now = Date.now()) {

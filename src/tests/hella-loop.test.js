@@ -188,10 +188,10 @@ test("a chore needs the full hold at the station; walking away drops it", () => 
     chores,
   );
   const mill = H.posOf(H.stationById(L, "mill"));
-  assert.ok(!sim.choreStart("v", "mill", T0), "too far");
-  assert.ok(!sim.choreStart("v", "souq", T0), "not assigned");
+  assert.equal(sim.choreStart("v", "mill", T0), "too_far");
+  assert.equal(sim.choreStart("v", "souq", T0), "not_allowed", "not assigned");
   put(p("v"), mill.x, mill.y);
-  assert.ok(sim.choreStart("v", "mill", T0));
+  assert.equal(sim.choreStart("v", "mill", T0), null);
   assert.ok(!sim.choreReady("v", "mill", T0 + 1000));
   assert.ok(sim.choreReady("v", "mill", T0 + H.CHORE_HOLD_MS));
 
@@ -203,7 +203,9 @@ test("a chore needs the full hold at the station; walking away drops it", () => 
     assert.ok(!sim.choreReady("v", "mill", T0 + H.CHORE_HOLD_MS), "walked away");
   }
   sim.markChoreDone("v", "mill");
-  assert.ok(!sim.choreStart("v", "mill", T0), "already done");
+  assert.equal(sim.choreStart("v", "mill", T0), "done");
+  sim.resendMatch("v");
+  assert.ok(sockets.v.last("match").chores.find((c) => c.station === "mill").done, "client resynced");
 });
 
 test("nobody moves outside the walk; non-match users can't join a match", () => {

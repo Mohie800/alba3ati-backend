@@ -116,8 +116,11 @@ function lamp(_io, sim, who, msg, ack) {
 }
 
 function choreStart(_io, sim, who, msg, ack) {
-  const ok = sim.choreStart(who.userId, msg && msg.station);
-  replyOf(ack)(ok ? { ok, holdMs: H.CHORE_HOLD_MS } : { ok, reason: "not_allowed" });
+  const refused = sim.choreStart(who.userId, msg && msg.station);
+  if (!refused) return replyOf(ack)({ ok: true, holdMs: H.CHORE_HOLD_MS });
+  // A missed choreDone reply leaves the client showing a done chore as open: resync it.
+  if (refused === "done") sim.resendMatch(who.userId);
+  replyOf(ack)({ ok: false, reason: refused });
 }
 
 function choreDone(io, sim, who, msg, ack) {
