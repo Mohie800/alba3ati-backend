@@ -35,9 +35,57 @@ const pieces = JSON.parse(
 );
 // ---- layout (tile units; foot = y of the line where the piece meets the ground; then the station it serves) ----
 
+// The village on a 2-tile grid (48×36 cells): # = compound blocks, built into walls and houses by
+// blockPieces; . = open ground; ~ = the river side. Streets 4 tiles wide; the ديوان square has 4 exits
+// and four loops run round it; the mill, the graveyard and the farm each have one way in.
+const CELL = 2;
+const GRID = [
+  "########################################....~~~~",
+  "#..........##############...................~~~~",
+  "#..........##############...................~~~~",
+  "#..........##############...................~~~~",
+  "#..........##############...................~~~~",
+  "#..........##############...................~~~~",
+  "#..........##############...................~~~~",
+  "#..........##############...................~~~~",
+  "#..........##############...................~~~~",
+  "#######..################...................~~~~",
+  "###........................#############....~~~~",
+  "###........................#############....~~~~",
+  "###..#################..################....~~~~",
+  "###..#################..################....~~~~",
+  "###..##############........#############....~~~~",
+  "#..........#######..........######..........~~~~",
+  "#..........#######..........######..........~~~~",
+  "#...........................................~~~~",
+  "#...........................................~~~~",
+  "#............#####..........####............~~~~",
+  "#............#####..........####............~~~~",
+  "#............######........#####............~~~~",
+  "###########..#########..########..##########~~~~",
+  "###########.......................##########~~~~",
+  "###########.......................##########~~~~",
+  "############......####..########..##########~~~~",
+  "#..........#......####..#########...........~~~~",
+  "#..........#......#........######...........~~~~",
+  "#.................#........######...........~~~~",
+  "#.................#........######...........~~~~",
+  "#..........########........######...........~~~~",
+  "#..........########........######...........~~~~",
+  "#..........########........######...........~~~~",
+  "#..........########........######...........~~~~",
+  "#..........########........######...........~~~~",
+  "#################################...........~~~~",
+];
+
+// Props in the open rooms (blocks get theirs from blockPieces).
 const PROPS = [
   // الديوان: the ring centred on the drum
   ["diwan", 45.5, 36.5 + 242 / 2 / T],
+  ["palm", 39.5, 31],
+  ["palm", 52, 31],
+  ["angareeb", 39.5, 42],
+  ["zir", 52, 42],
   // السوق: two rows of stalls round a market square
   ["stall-spices", 52.5, 9],
   ["stall-pots", 57, 9],
@@ -50,27 +98,42 @@ const PROPS = [
   ["stall-spices", 71.5, 15],
   ["baskets", 64, 12.5],
   ["donkey-cart", 76, 11.5],
-  // الطاحونة
+  ["palm", 77.5, 4.5],
+  ["palm", 74.5, 18],
+  // الطاحونة: a walled yard off the upper road
   ["mill", 14.5, 12, "mill"],
   ["firewood", 19, 13.5],
   ["baskets", 10, 13],
+  ["tree-neem", 5, 6],
+  ["bush", 12, 5],
+  ["rocks", 4, 15.5],
   // الزريبة
   ["zariba", 12, 36, "zariba"],
   ["well", 18, 32.5],
+  ["tree-neem", 4.5, 33],
+  ["angareeb", 19, 42.5],
   // الدونكي
   ["dunki", 75, 37.5, "dunki"],
+  ["palm", 70, 32],
+  ["rocks", 78.5, 42],
   // المشرع: boats on the river, the landing on the bank
   ["felucca", 89, 22],
   ["felucca", 89.5, 29.5],
   ["baskets", 81, 23.5],
   ["jetty", 87.5, 25.5],
-  // المقابر
+  // شط النيل
+  ["palm", 81.5, 6],
+  ["palm", 82.5, 13.5],
+  ["palm", 80.5, 19],
+  ["palm", 82, 34],
+  ["palm", 80, 41.5],
+  // المقابر: walled, one way in from the oven yard
   ["graves", 7, 56.5],
   ["graves", 14.5, 56.5],
   ["graves", 7.5, 64.5],
   ["graves", 15, 65],
-  ["graves", 11.5, 70],
-  ["tree-neem", 20.5, 55.5],
+  ["graves", 11, 68.5],
+  ["tree-neem", 19.5, 54.5],
   ["tree-neem", 3, 61],
   // الفرن
   ["oven", 30, 55.5],
@@ -80,95 +143,19 @@ const PROPS = [
   ["khalwa", 43, 60, "khalwa"],
   ["angareeb", 41.5, 64],
   ["angareeb", 46, 64.5],
+  ["tree-neem", 51, 67.5],
   // الجروف: the saqia feeds three rows of fields through three gates
-  ["saqia", 83.5, 52.5],
-  ["fodder", 70, 53],
-  ["field", 73, 57],
-  ["field", 80, 57],
-  ["canal-gate", 77.5, 59.2],
-  ["field", 74.5, 62.5],
-  ["field", 81, 62.5],
-  ["canal-gate", 73.5, 64.4],
-  ["field", 74, 68],
-  ["field", 80.5, 68],
-  ["canal-gate", 77, 69.8],
-  // houses: blocks round the plaza, narrow alleys between them
-  ["house-large", 28.5, 8.5],
-  ["house-small", 36.5, 8],
-  ["house-small", 28, 15],
-  ["house-large", 36, 16.5],
-  ["house-small", 25, 27],
-  ["house-small", 32.5, 28],
-  ["house-large", 29, 33],
-  ["house-large", 26.5, 43.5],
-  ["house-small", 28, 49],
-  ["house-large", 62.5, 28.5],
-  ["house-small", 56, 32.5],
-  ["house-small", 59.5, 43],
-  ["house-small", 67, 43],
-  ["house-large", 56.5, 57],
-  ["house-small", 62.5, 62.5],
-  ["house-small", 55, 66],
-  ["house-small", 3.5, 4.5],
-  ["house-large", 4.5, 21],
-  ["house-small", 3, 47.5],
-  ["house-small", 84, 4.5],
-  ["house-large", 22.5, 69],
-  ["house-large", 14.5, 27.5],
-  ["house-small", 46.5, 9],
-  ["house-small", 44.5, 16],
-  ["house-small", 72, 27],
-  ["house-large", 11.5, 46.5],
-  ["house-small", 10, 52.5],
-  ["house-small", 17.5, 52],
-  ["house-small", 64.5, 58],
-  ["house-large", 63, 69],
-  ["house-small", 31.5, 66],
-  // walls that close off alleys
-  ["wall-h", 21, 22],
-  ["wall-h-alt", 39, 50.5],
-  ["wall-v", 50.5, 66],
-  ["wall-h", 72, 31],
-  // trees, palms along the river, beds, lived-in details
-  ["palm", 81.5, 6],
-  ["palm", 82.5, 13.5],
-  ["palm", 80.5, 19],
-  ["palm", 82, 34],
-  ["palm", 80, 41.5],
-  ["palm", 82, 46.5],
-  ["palm", 77.5, 4.5],
-  ["palm", 74.5, 18],
-  ["palm", 20.5, 28.5],
-  ["palm", 39, 28.5],
-  ["palm", 51, 28.5],
-  ["palm", 39, 45],
-  ["palm", 52, 46],
-  ["palm", 36, 69],
-  ["palm", 2.5, 30],
-  ["palm", 22.5, 39],
-  ["tree-neem", 45, 3],
-  ["tree-neem", 20.5, 6],
-  ["tree-neem", 6, 43],
-  ["tree-neem", 66, 34.5],
-  ["tree-neem", 48, 52.5],
-  ["tree-neem", 67.5, 22.5],
-  ["tree-neem", 91.5, 2.5],
-  ["angareeb", 14.5, 22],
-  ["angareeb", 40, 21],
-  ["angareeb", 66, 48],
-  ["angareeb", 19, 46.5],
-  ["zir", 33, 19],
-  ["zir", 59.5, 33],
-  ["rakuba", 47.5, 22.5],
-  ["donkey-cart", 24, 23],
-  ["bush", 11.5, 7],
-  ["bush", 42, 11.5],
-  ["bush", 49.5, 70.5],
-  ["bush", 2.5, 52.5],
-  ["rocks", 7.5, 28.5],
-  ["rocks", 63, 52.5],
-  ["rocks", 57, 3],
-  ["rocks", 78, 24],
+  ["saqia", 83.5, 54.5],
+  ["fodder", 70, 55],
+  ["field", 73, 59],
+  ["field", 80, 59],
+  ["canal-gate", 77.5, 61.2],
+  ["field", 74.5, 64],
+  ["field", 81, 64],
+  ["canal-gate", 73.5, 65.9],
+  ["field", 74, 69.3],
+  ["field", 80.5, 69.3],
+  ["canal-gate", 77, 70.4],
 ];
 
 const STATION_LABELS = {
@@ -188,34 +175,65 @@ const STATIONS = [
   { id: "mashra3", tx: 88, ty: 24 },
 ].map((s) => ({ ...s, label: STATION_LABELS[s.id] }));
 const DRUM = { tx: 45, ty: 36 };
+// Street corners and the rooms; the mill is left dark.
 const LAMPS = [
-  { tx: 45, ty: 28, r: 5 },
-  { tx: 45, ty: 46, r: 5 },
-  { tx: 35, ty: 36, r: 4 },
-  { tx: 56, ty: 36, r: 4 },
-  { tx: 54, ty: 20, r: 4 },
+  { tx: 45, ty: 26, r: 4 },
+  { tx: 45, ty: 45, r: 4 },
+  { tx: 16, ty: 21, r: 4 },
+  { tx: 33, ty: 21, r: 4 },
+  { tx: 7, ty: 27, r: 3 },
+  { tx: 28, ty: 35, r: 4 },
+  { tx: 24, ty: 42, r: 3 },
+  { tx: 30, ty: 47, r: 4 },
+  { tx: 58, ty: 47, r: 4 },
+  { tx: 61, ty: 35, r: 4 },
   { tx: 62, ty: 12, r: 5 },
-  { tx: 70, ty: 35, r: 4 },
-  { tx: 44, ty: 54, r: 4 },
-  { tx: 60, ty: 49, r: 4 },
-  { tx: 80, ty: 27, r: 4 },
-  { tx: 25, ty: 19, r: 4 },
+  { tx: 83, ty: 20, r: 4 },
+  { tx: 75, ty: 32, r: 4 },
+  { tx: 44, ty: 56, r: 4 },
   { tx: 13, ty: 60, r: 3 },
 ];
+// Every street and room has a name, so a body is never just "in the village".
 const ZONES = [
-  { name: "الديوان", tx: 45, ty: 36, r: 7 },
-  { name: "السوق", tx: 62, ty: 12, r: 10 },
-  { name: "الطاحونة", tx: 14, ty: 11, r: 6 },
-  { name: "الزريبة", tx: 12, ty: 35, r: 6 },
-  { name: "الدونكي", tx: 75, ty: 37, r: 5 },
-  { name: "المشرع", tx: 84, ty: 26, r: 5 },
-  { name: "المقابر", tx: 11, ty: 62, r: 9 },
-  { name: "الفرن", tx: 30, ty: 56, r: 5 },
-  { name: "الخلوة", tx: 44, ty: 61, r: 6 },
-  { name: "الجروف", tx: 75, ty: 60, r: 10 },
-  { name: "شط النيل", tx: 85, ty: 9, r: 6 },
-  { name: "شط النيل", tx: 84, ty: 44, r: 6 },
-];
+  { name: "الديوان", tx: 45, ty: 36, r: 12 },
+  { name: "السوق", tx: 63, ty: 10, r: 13 },
+  { name: "السوق", tx: 54, ty: 13, r: 8 },
+  { name: "السوق", tx: 73, ty: 6, r: 8 },
+  { name: "السوق", tx: 74, ty: 16, r: 6 },
+  { name: "السوق", tx: 53, ty: 4, r: 5 },
+  { name: "الطاحونة", tx: 11, ty: 9, r: 13 },
+  { name: "الزريبة", tx: 10, ty: 36, r: 13 },
+  { name: "الدونكي", tx: 73, ty: 36, r: 10 },
+  { name: "المشرع", tx: 85, ty: 25, r: 6 },
+  { name: "شط النيل", tx: 84, ty: 10, r: 9 },
+  { name: "شط النيل", tx: 85, ty: 18, r: 5 },
+  { name: "شط النيل", tx: 85, ty: 3, r: 6 },
+  { name: "شط النيل", tx: 81, ty: 21, r: 3 },
+  { name: "شط النيل", tx: 83, ty: 37, r: 8 },
+  { name: "المقابر", tx: 11, ty: 61, r: 14 },
+  { name: "الفرن", tx: 29, ty: 54, r: 8 },
+  { name: "الخلوة", tx: 45, ty: 61, r: 12 },
+  { name: "الجروف", tx: 76, ty: 62, r: 14 },
+  { name: "الجروف", tx: 86, ty: 53, r: 4 },
+  { name: "الدرب الفوقاني", tx: 12, ty: 21, r: 6 },
+  { name: "الدرب الفوقاني", tx: 18, ty: 21, r: 4 },
+  { name: "الدرب الفوقاني", tx: 25, ty: 21, r: 7 },
+  { name: "الدرب الفوقاني", tx: 38, ty: 21, r: 7 },
+  { name: "الدرب الفوقاني", tx: 49, ty: 21, r: 6 },
+  { name: "زقاق الطاحونة", tx: 7, ty: 26, r: 5 },
+  { name: "درب الزريبة", tx: 28, ty: 35.5, r: 7 },
+  { name: "زقاق الفرن", tx: 23, ty: 42, r: 5 },
+  { name: "الدرب التحتاني", tx: 28, ty: 47, r: 6 },
+  { name: "الدرب التحتاني", tx: 40, ty: 47, r: 6 },
+  { name: "الدرب التحتاني", tx: 54, ty: 47, r: 7 },
+  { name: "الدرب التحتاني", tx: 22, ty: 48, r: 3 },
+  { name: "الدرب التحتاني", tx: 34, ty: 47, r: 4 },
+  { name: "الدرب التحتاني", tx: 46, ty: 48, r: 3 },
+  { name: "الدرب التحتاني", tx: 62, ty: 48, r: 4 },
+  { name: "درب البحر", tx: 61, ty: 35.5, r: 6 },
+  { name: "درب الجروف", tx: 65, ty: 43, r: 6 },
+  { name: "درب الجروف", tx: 66, ty: 50, r: 4 },
+]
 // Long chores (H.LONG_CHORES): [chore, label, tx, ty], each chore's steps in order. checkLevel checks them like stations.
 const STEPS = [
   ["water", "املا من البحر", 83, 32],
@@ -224,13 +242,13 @@ const STEPS = [
   ["lamps", "فانوس السوق 2", 62, 5],
   ["lamps", "فانوس السوق 3", 71, 7],
   ["lamps", "فانوس السوق 4", 72, 17],
-  ["canal", "شغّل الساقية", 83, 53],
-  ["canal", "الجدول الأول", 77, 58],
-  ["canal", "الجدول التاني", 73, 63],
-  ["canal", "الجدول التالت", 77, 69],
+  ["canal", "شغّل الساقية", 83, 55],
+  ["canal", "الجدول الأول", 77, 60],
+  ["canal", "الجدول التاني", 73, 65],
+  ["canal", "الجدول التالت", 77, 70],
   ["bread", "خت العجين في الفرن", 30, 56],
   ["grind", "اطحن العيش", 14, 12],
-  ["fodder", "شيل العلف", 70, 53],
+  ["fodder", "شيل العلف", 70, 55],
   ["fodder", "ودّي العلف للزريبة", 16, 38],
 ];
 
@@ -252,24 +270,26 @@ const LAYERS = [
   [GRAVES, "b", 0],
 ];
 
-// Worn footpaths in tile coordinates, smoothed into curves; drawn under the plaza, bank and graves.
+// Worn footpaths down the middle of the streets, smoothed into curves; drawn under the plaza, bank and graves.
 const PATHS = [
-  // plaza → السوق
-  [[45, 30], [45, 22.5], [50.5, 20.5], [56.5, 19]],
-  // plaza → الزريبة
-  [[38.5, 36.5], [30, 36.5], [22, 37], [16.5, 38.5]],
-  // plaza → الخلوة
-  [[45, 43], [45, 49.5], [45, 55.5], [46, 59.5]],
-  // plaza → الدونكي → the bank
-  [[52, 36.5], [63, 36.5], [72, 37], [79.5, 35.5], [84, 33.5]],
-  // السوق road → الطاحونة
-  [[45, 22.5], [34.5, 22], [25, 20], [18, 14.5]],
-  // الخلوة road → الفرن → المقابر
-  [[45, 52.5], [35.5, 54.5], [27, 58], [19.5, 60], [13.5, 61]],
-  // plaza → الجروف
-  [[51, 41.5], [59.5, 46.5], [67, 52], [72, 54]],
-  // السوق → المشرع
-  [[72, 19], [76.5, 22], [82, 25]],
+  // the upper road, from the mill gate to the souq
+  [[16, 14], [16, 21], [30, 21.5], [45, 21.5], [52, 20], [58, 14]],
+  // ديوان north exit
+  [[45, 21.5], [45, 29]],
+  // the mill alley down to the zariba
+  [[16, 21], [8, 22], [8, 30], [12, 33]],
+  // the zariba road into the ديوان, then the sea road out to the bank
+  [[16, 37], [24, 36], [37, 36], [54, 36], [66, 36], [78, 35], [84, 32]],
+  // the oven lane and the lower road
+  [[24, 36], [24, 47], [45, 47.5], [66, 47]],
+  // ديوان south exit to the khalwa
+  [[45, 43], [45, 50], [45, 56]],
+  // the farm road
+  [[66, 36], [66, 47], [67, 52], [72, 56]],
+  // oven yard to the graves
+  [[28, 49], [27, 57], [18, 58], [12, 60]],
+  // souq to the landing
+  [[72, 12], [80, 13], [83, 20], [84, 26]],
 ];
 
 /** 0..255 path weight per splat texel: soft edges, width wandering along the path. */
@@ -375,12 +395,12 @@ function buildGround() {
     const wobble = Math.round(1.6 * Math.sin(y / 7) + Math.sin(y / 15 + 1));
     for (let x = 0; x < W; x++) {
       let t = SAND;
-      if (inEllipse(x, y, 45.5, 36.5, 7, 6)) t = PLAZA;
-      if (inEllipse(x, y, 62.5, 12, 13, 6.5)) t = PLAZA;
-      if (inEllipse(x, y, 44.5, 61.5, 5.5, 4.5)) t = PLAZA;
-      if (inEllipse(x, y, 11.5, 63, 10, 8.5)) t = GRAVES;
+      if (inEllipse(x, y, 45.5, 36, 9.5, 8)) t = PLAZA;
+      if (inEllipse(x, y, 63, 10.5, 14, 8)) t = PLAZA;
+      if (inEllipse(x, y, 45.5, 61.5, 7, 7)) t = PLAZA;
+      if (inEllipse(x, y, 11.5, 61, 10, 9)) t = GRAVES;
       // الجروف: the river's soil, farmed down to the water.
-      if (inEllipse(x, y, 78, 61.5, 8.5, 9)) t = BANK;
+      if (inEllipse(x, y, 77, 62, 12, 10.5)) t = BANK;
       if (x >= 84 + wobble) t = BANK;
       if (x >= 88 + wobble) t = RIVER;
       g[y * W + x] = t;
@@ -493,6 +513,144 @@ function footprint(p) {
   );
 }
 
+// ---- blocks ----
+
+const WALL_LENGTHS = [2, 4, 6, 8];
+const WALL_CAP = 64; // art px kept from each end of a wall when it is cut shorter
+
+// Shorter walls cut from wall-h / wall-v (wall-h-2 … wall-v-8); writeWallCuts makes their images.
+for (const L of WALL_LENGTHS) {
+  const h = pieces["wall-h"];
+  const v = pieces["wall-v"];
+  const wpx = L * ART;
+  const hpx = L * ART + (v.px[1] - 8 * ART);
+  pieces[`wall-h-${L}`] = { ...h, w: L, px: [wpx, h.px[1]], solidBox: [0, h.solidBox[1], wpx, h.solidBox[3]] };
+  pieces[`wall-v-${L}`] = { ...v, px: [v.px[0], hpx], solidBox: [v.solidBox[0], 0, v.solidBox[2], hpx] };
+}
+
+async function writeWallCuts() {
+  const join = async (src, w, h, parts) =>
+    sharp({ create: { width: w, height: h, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0 } } })
+      .composite(await Promise.all(parts.map(async ([e, left, top]) => ({ input: await sharp(src).extract(e).toBuffer(), left, top }))))
+      .png()
+      .toFile(path.join(outDir, "art", `${path.basename(src, ".png")}-${w > h ? w / ART : (h - 30) / ART}.png`));
+  const hs = path.join(artDir, "pieces", "wall-h.png");
+  const vs = path.join(artDir, "pieces", "wall-v.png");
+  const [hw, hh] = pieces["wall-h"].px;
+  const [vw, vh] = pieces["wall-v"].px;
+  for (const L of WALL_LENGTHS) {
+    const w = L * ART;
+    await join(hs, w, hh, [
+      [{ left: 0, top: 0, width: w - WALL_CAP, height: hh }, 0, 0],
+      [{ left: hw - WALL_CAP, top: 0, width: WALL_CAP, height: hh }, w - WALL_CAP, 0],
+    ]);
+    const h = pieces[`wall-v-${L}`].px[1];
+    await join(vs, vw, h, [
+      [{ left: 0, top: 0, width: vw, height: WALL_CAP }, 0, 0],
+      [{ left: 0, top: vh - (h - WALL_CAP), width: vw, height: h - WALL_CAP }, 0, WALL_CAP],
+    ]);
+  }
+}
+
+/** A placed piece's image rectangle in tiles. */
+function imageRect(name, cx, foot) {
+  const s = pieces[name];
+  const x0 = cx - (s.solidBox[0] + s.solidBox[2] / 2) / ART;
+  const y1 = foot + s.foot / ART;
+  return { x0, x1: x0 + s.px[0] / ART, y0: y1 - s.px[1] / ART, y1 };
+}
+
+/** Walls round every block of GRID, houses on the faces that look onto a street, roofs and trees inside. */
+function blockPieces() {
+  const rows = GRID.length;
+  const cols = GRID[0].length;
+  const at = (cx, cy) => (cy < 0 || cy >= rows || cx < 0 || cx >= cols ? "x" : GRID[cy][cx]);
+  const isBlock = (cx, cy) => at(cx, cy) === "#";
+  const isOpen = (cx, cy) => at(cx, cy) === ".";
+  // A run's end reaches into the block corner it turns at, or under the water.
+  const reach = (c) => (c === "#" ? 0.5 : c === "~" ? 1 : 0);
+  const runs = (n, face) => {
+    const out = [];
+    let a = null;
+    for (let i = 0; i <= n; i++) {
+      if (i < n && face(i)) a ??= i;
+      else if (a !== null) out.push([a, i - 1]), (a = null);
+    }
+    return out;
+  };
+  const lay = (start, end, put) => {
+    let x = start;
+    for (; end - x >= 8 - 1e-6; x += 8) put(8, x);
+    if (end - x > 1e-6) {
+      const L = WALL_LENGTHS.find((l) => l >= end - x - 1e-6);
+      put(L, end - L);
+    }
+  };
+  const walls = [];
+  const houses = [];
+  const taken = [];
+  const rand = rng(777);
+  for (let cy = 0; cy < rows; cy++)
+    for (const dy of [1, -1])
+      for (const [a, b] of runs(cols, (cx) => isBlock(cx, cy) && isOpen(cx, cy + dy))) {
+        const y = (dy > 0 ? cy + 1 : cy) * CELL;
+        const foot = dy > 0 ? y - 0.02 : y + 0.5; // under the houses on the same line
+        lay(a * CELL - reach(at(a - 1, cy)), (b + 1) * CELL + reach(at(b + 1, cy)), (L, x) => walls.push({ name: `wall-h-${L}`, cx: x + L / 2, foot }));
+        if (dy < 0) continue;
+        // Houses face the street, where the block behind is deep enough for their roofs.
+        const depth = (cx) => {
+          let k = 0;
+          while (isBlock(cx, cy - k)) k++;
+          return k * CELL;
+        };
+        const xEnd = (b + 1) * CELL - 0.5;
+        for (let x = a * CELL + 0.5; x < xEnd; ) {
+          const name = ["house-large", "house-small"].find((n, i) => {
+            if (i === 0 && rand() > 0.45) return false;
+            const r = imageRect(n, 0, y);
+            const w = r.x1 - r.x0;
+            if (x + w > xEnd) return false;
+            for (let cx = Math.floor(x / CELL); cx <= Math.floor((x + w) / CELL); cx++) if (depth(cx) < y - r.y0 + 0.8) return false;
+            return true;
+          });
+          if (!name) {
+            x += 1;
+            continue;
+          }
+          const r0 = imageRect(name, 0, y);
+          const p = { name, cx: x - r0.x0, foot: y };
+          houses.push(p);
+          taken.push(imageRect(name, p.cx, y));
+          x += r0.x1 - r0.x0 + 0.3 + rand() * 1.2;
+        }
+      }
+  for (let cx = 0; cx < cols; cx++)
+    for (const dx of [-1, 1])
+      for (const [a, b] of runs(rows, (cy) => isBlock(cx, cy) && isOpen(cx + dx, cy))) {
+        const x = dx < 0 ? cx * CELL + 0.5 : (cx + 1) * CELL - 0.5;
+        lay(a * CELL - reach(at(cx, a - 1)), (b + 1) * CELL + reach(at(cx, b + 1)), (L, y) => walls.push({ name: `wall-v-${L}`, cx: x, foot: y + L }));
+      }
+  // Inside: roofs and trees seen over the walls (nobody can reach them, so no collision).
+  const inside = (r, m) => {
+    for (let y = r.y0 - m; y <= r.y1 + m + 1e-6; y += 0.5)
+      for (let x = r.x0 - m; x <= r.x1 + m + 1e-6; x += 0.5) if (!isBlock(Math.floor(x / CELL), Math.floor(y / CELL))) return false;
+    return true;
+  };
+  const free = (r) => taken.every((t) => r.x1 + 0.2 <= t.x0 || t.x1 + 0.2 <= r.x0 || r.y1 - 0.4 <= t.y0 || t.y1 - 0.4 <= r.y0);
+  const deco = [];
+  for (const [names, tries] of [[["house-large", "house-small", "house-small"], 30000], [["palm", "tree-neem", "tree-neem"], 6000]])
+    for (let i = 0; i < tries; i++) {
+      const name = names[Math.floor(rand() * names.length)];
+      const cx = +(rand() * cols * CELL).toFixed(1);
+      const foot = +(rand() * rows * CELL).toFixed(1);
+      const r = imageRect(name, cx, foot);
+      if (!inside(r, 0.15) || !free(r)) continue;
+      taken.push(r);
+      deco.push({ name, cx, foot, deco: true });
+    }
+  return [...walls, ...houses, ...deco];
+}
+
 // ---- Tiled output ----
 
 async function main() {
@@ -504,6 +662,8 @@ async function main() {
     if (!pieces[name]) throw new Error(`unknown piece ${name}`);
     return { name, cx, foot, station };
   });
+  placed.push(...blockPieces());
+  await writeWallCuts();
   const ground = buildGround();
   placed.push(...scatterGrass(placed, ground));
   const walls = buildWalls();
@@ -632,13 +792,13 @@ async function main() {
       ...(sight ? { properties: [{ name: "sight", type: "bool", value: true }] } : {}),
     };
   };
-  for (const p of placed) for (const poly of footprint(p)) shapes.push(polygonObject(poly, p.name, pieces[p.name].sight));
+  for (const p of placed) if (!p.deco) for (const poly of footprint(p)) shapes.push(polygonObject(poly, p.name, pieces[p.name].sight));
   // The drum (a sprite drawn by the scene, standing on its base 6 px below the drum point).
   const drumX = H.tileCenter(DRUM.tx);
   const drumY = H.tileCenter(DRUM.ty);
   shapes.push({ id: nextId++, name: "drum", type: "", x: drumX - 14, y: drumY - 8, width: 28, height: 14, rotation: 0, visible: true });
   const boxes = placed
-    .filter((p) => !pieces[p.name].flat)
+    .filter((p) => !pieces[p.name].flat && !p.deco && !p.name.startsWith("wall"))
     .map((p) => {
       const pts = footprint(p).flat();
       if (!pts.length) return null;
@@ -880,7 +1040,7 @@ async function paintMap(placed, level, k) {
 
 /** The whole map at half the world size (16 px per tile); --walls tints the collision grid. */
 async function preview(placed, level) {
-  const k = 0.5; // preview px per world px
+  const k = Number(process.env.PREVIEW_K) || 0.5; // preview px per world px
   const pw = W * T * k;
   const ph = HT * T * k;
   const { base, layers } = await paintMap(placed, level, k);
