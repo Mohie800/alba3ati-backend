@@ -36,7 +36,11 @@ function matchInfo(room) {
         roleId: p.roleId,
         alive: p.status === "alive",
       })),
-    chores: (h.chores || []).map((c) => ({ player: c.player, station: c.station, done: !!c.done })),
+    chores: (h.chores || []).map((c) =>
+      c.long
+        ? { player: c.player, long: c.long, step: c.step || 0, readyAt: c.readyAt ? new Date(c.readyAt).getTime() : 0, done: !!c.done }
+        : { player: c.player, station: c.station, done: !!c.done },
+    ),
     shields: [...(h.shields || [])],
     shieldUsedBy: [...(h.shieldUsedBy || [])],
     progress: R.choreProgress(h.chores),
@@ -80,7 +84,8 @@ async function dealAndWalk(io, room) {
   });
   // The pack published now is the one this game is played on, to the end.
   room.hella.packVersion = currentPackVersion();
-  room.hella.chores = R.dealChores(roles, levelFor(room.hella.packVersion).stations);
+  const level = levelFor(room.hella.packVersion);
+  room.hella.chores = R.dealChores(roles, level.stations, Math.random, level.longChores);
   room.hella.bodies = [];
   room.hella.drumUsedBy = [];
   room.hella.shieldUsedBy = [];

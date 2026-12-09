@@ -220,7 +220,7 @@ const ZONES = [
   { name: "شط النيل", tx: 113, ty: 12, r: 8 },
   { name: "شط النيل", tx: 112, ty: 58, r: 8 },
 ];
-// Long chores: steps in order. The server doesn't read these yet ("step" places are ignored by levelFromTiled).
+// Long chores (H.LONG_CHORES): [chore, label, tx, ty], each chore's steps in order. checkLevel checks them like stations.
 const STEPS = [
   ["water", "املا من البحر", 113, 43],
   ["water", "كُب في زير الخلوة", 60, 80],
@@ -830,9 +830,6 @@ async function main() {
 
   const level = H.levelFromTiled(tiled);
   const problems = H.checkLevel(level);
-  for (const [chore, label, tx, ty] of STEPS) {
-    if (!H.canStand(level.collide, H.tileCenter(tx), H.tileCenter(ty))) problems.push(`step ${chore} "${label}" is not on open ground`);
-  }
   fs.writeFileSync(path.join(outDir, "map.tmj"), JSON.stringify(tiled));
   console.log(
     `village: ${placed.length} pieces, ${shapes.length} collision shapes, ${artTiles.length} art images`,

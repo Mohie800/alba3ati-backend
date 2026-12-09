@@ -1,5 +1,6 @@
 // Pure hella rules on the server (no I/O). Map/geometry rules live in shared.js.
 const { isBa3atiTeam } = require("../engine/rules");
+const H = require("./shared");
 
 const BA3ATI = "1";
 const OMDA = "2"; // العمدة: one shield per game
@@ -16,7 +17,7 @@ const HELLA_DISCUSSION_TIME = 180;
 const DISCUSSION_SEC_PER_PLAYER = 30;
 const discussionTimeFor = (alive) =>
   HELLA_DISCUSSION_TIME + DISCUSSION_SEC_PER_PLAYER * Math.max(0, alive - HELLA_MIN_PLAYERS);
-const CHORES_PER_PLAYER = 3;
+const CHORES_PER_PLAYER = 3; // short chores; plus one long chore when the map has any
 
 const ba3atiCountFor = (n) => (n >= 12 ? 3 : n >= 8 ? 2 : 1);
 // Special villagers: جنابو from 6 players, العمدة from 7.
@@ -42,15 +43,29 @@ function dealHellaRoles(playerIds, rng = Math.random) {
 }
 
 /** Every player gets a list (Ba3ati too, so the list doesn't give them away); theirs are fake. */
-function dealChores(roles, stations, rng = Math.random) {
+// The long chore never has a step at one of the player's stations (the Use button would be ambiguous).
+function dealChores(roles, stations, rng = Math.random, longChores = []) {
   const chores = [];
+  const near = (a, b) => H.withinTiles(H.posOf(a), H.posOf(b), 2 * H.CHORE_RANGE_TILES);
   for (const [player, roleId] of Object.entries(roles)) {
     const fake = isBa3atiTeam(roleId);
-    for (const s of shuffle(stations, rng).slice(0, CHORES_PER_PLAYER)) {
-      chores.push({ player, station: s.id, done: false, fake });
+    const picked = shuffle(stations, rng).slice(0, CHORES_PER_PLAYER);
+    for (const s of picked) chores.push({ player, station: s.id, done: false, fake });
+    const options = longChores.filter((c) => !c.steps.some((st) => picked.some((s) => near(st, s))));
+    if (options.length) {
+      const c = options[Math.floor(rng() * options.length)];
+      chores.push({ player, long: c.id, step: 0, readyAt: null, done: false, fake });
     }
   }
   return chores;
+}
+
+/** A long chore's state after its current step is done: { step, readyAt, done }. */
+function advanceLong(level, id, step, now) {
+  const c = H.longChoreById(level, id);
+  const next = step + 1;
+  if (!c || next >= H.longSteps(level, id).length) return { step: next, readyAt: null, done: true };
+  return { step: next, readyAt: c.kind === "timed" ? now + c.waitMs : null, done: false };
 }
 
 /** Dead villagers' chores stay in the total: their ghosts can still finish them. */
@@ -79,6 +94,7 @@ module.exports = {
   specialsFor,
   dealHellaRoles,
   dealChores,
+  advanceLong,
   choreProgress,
   choresComplete,
 };

@@ -29,6 +29,18 @@ const DRUM_RANGE_TILES = 2;
 const KILL_COOLDOWN_MS = 15000;
 const KILL_GRACE_MS = 15000; // no kills in the first seconds of a walk phase
 const CHORE_HOLD_MS = 6000;
+const STEP_HOLD_MS = 2500; // one step of a long chore
+// Long chores, one per player; their steps are "step" places on the map. carry / chain: the steps
+// in order. timed: start at the step, come back after waitMs to finish. hold: stay holdMs in all;
+// walking off pauses it, the time held is kept.
+const LONG_CHORES = {
+  water: { kind: "carry" },
+  fodder: { kind: "carry" },
+  lamps: { kind: "chain" },
+  canal: { kind: "chain" },
+  bread: { kind: "timed", waitMs: 40000 },
+  grind: { kind: "hold", holdMs: 20000 },
+};
 const LIGHT_RADIUS_TILES = 4;
 const BA3ATI_LIGHT_RADIUS_TILES = 6;
 const ZONE_RADIUS_TILES = 6;
@@ -217,7 +229,8 @@ const tileOfPx = (obj) => ({ tx: Math.floor(obj.x / TILE), ty: Math.floor(obj.y 
  * - object layer "places", point objects by class: "drum" (one), "spawn" (one, defaults to the
  *   drum), "station" (name = id, property "label" = Arabic name), "zone" (name = Arabic name,
  *   optional property "radius" in tiles), "lamp" (lights a circle for everyone, optional
- *   property "radius" in tiles);
+ *   property "radius" in tiles), "step" (name = a LONG_CHORES id, int property "order", property
+ *   "label"; steps of unknown chores are ignored);
  * - optional map property "defaultZone": the place name outside every zone.
  * Throws on a map that breaks the contract.
  */
@@ -279,6 +292,7 @@ function levelFromTiled(tiled) {
   const stations = [];
   const zones = [];
   const lamps = [];
+  const steps = {};
   for (const o of places.objects || []) {
     const t = tileOfPx(o);
     const kind = kindOf(o);
@@ -292,12 +306,20 @@ function levelFromTiled(tiled) {
       zones.push({ name: o.name || "", r: Number(propOf(o, "radius")) || ZONE_RADIUS_TILES, ...t });
     } else if (kind === "lamp") {
       lamps.push({ r: Number(propOf(o, "radius")) || LAMP_RADIUS_TILES, ...t });
+    } else if (kind === "step" && LONG_CHORES[o.name]) {
+      if (!steps[o.name]) steps[o.name] = [];
+      steps[o.name].push({ order: Number(propOf(o, "order")) || 0, label: propOf(o, "label") || "", ...t });
     }
   }
+  const longChores = Object.entries(steps).map(([id, list]) => ({
+    id,
+    ...LONG_CHORES[id],
+    steps: list.sort((a, b) => a.order - b.order).map(({ label, tx, ty }) => ({ label, tx, ty })),
+  }));
   if (!drum) throw new Error("map needs a drum");
   if (stations.length < 3) throw new Error("map needs at least 3 stations");
   const defaultZone = propOf(tiled, "defaultZone") || "الحلة";
-  return { w, h, solid, collide, sight, tiled, drum, spawn: spawn || drum, stations, zones, lamps, defaultZone };
+  return { w, h, solid, collide, sight, tiled, drum, spawn: spawn || drum, stations, zones, lamps, longChores, defaultZone };
 }
 
 /** Problems that would break a match on this level (empty = fine). Used by the pack builder and tests. */
@@ -330,7 +352,12 @@ function checkLevel(level) {
       if (withinTiles(posOf({ tx, ty }), posOf(level.drum), DRUM_RANGE_TILES - 0.5)) drumReached = true;
     }
   if (!drumReached) errors.push("the drum can't be reached from the spawn");
-  const named = level.stations.map((s) => [`station ${s.id}`, s]);
+  const named = [
+    ...level.stations.map((s) => [`station ${s.id}`, s]),
+    ...(level.longChores || []).flatMap((c) => c.steps.map((s, i) => [`${c.id} step ${i + 1}`, s])),
+  ];
+  for (const c of level.longChores || [])
+    if ((c.kind === "timed" || c.kind === "hold") && c.steps.length !== 1) errors.push(`${c.id} needs exactly one step`);
   for (const [label, t] of named) {
     const p = posOf(t);
     if (!canStand(level.collide, p.x, p.y)) errors.push(`${label} is not on open ground`);
@@ -344,6 +371,14 @@ function checkLevel(level) {
 }
 
 const stationById = (level, id) => level.stations.find((s) => s.id === id) || null;
+const longChoreById = (level, id) => (level.longChores || []).find((c) => c.id === id) || null;
+
+/** Where each step of a long chore is done; a timed chore is started and finished at its one place. */
+function longSteps(level, id) {
+  const c = longChoreById(level, id);
+  if (!c) return [];
+  return c.kind === "timed" ? [c.steps[0], c.steps[0]] : c.steps;
+}
 
 /** Place name for the meeting header ("جثة في السوق"). */
 function zoneAt(level, x, y) {
@@ -529,6 +564,8 @@ module.exports = {
   KILL_COOLDOWN_MS,
   KILL_GRACE_MS,
   CHORE_HOLD_MS,
+  STEP_HOLD_MS,
+  LONG_CHORES,
   LIGHT_RADIUS_TILES,
   BA3ATI_LIGHT_RADIUS_TILES,
   TRAIL_MS,
@@ -551,6 +588,8 @@ module.exports = {
   levelFromTiled,
   checkLevel,
   stationById,
+  longChoreById,
+  longSteps,
   zoneAt,
   spawnPoint,
   buildPlaceholderMap,

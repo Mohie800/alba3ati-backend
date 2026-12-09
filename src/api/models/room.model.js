@@ -38,7 +38,8 @@ const RoomSchema = new mongoose.Schema(
     // الحلة match state. Positions are never stored (in memory in the sim).
     hella: {
       // Private: who has which chore (Ba3ati get fake ones) and where bodies lie.
-      chores: [{ _id: false, player: String, station: String, done: Boolean, fake: Boolean }],
+      // A short chore has a station; a long one has long (its id), step and readyAt (timed chores).
+      chores: [{ _id: false, player: String, station: String, long: String, step: Number, readyAt: Date, done: Boolean, fake: Boolean }],
       bodies: [{ _id: false, player: String, x: Number, y: Number, zone: String, at: Date }],
       drumUsedBy: [{ type: String }],
       // العمدة's shield: who used theirs, and who is shielded now (both secret: stripped in toJSON).

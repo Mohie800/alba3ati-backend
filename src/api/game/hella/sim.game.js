@@ -52,9 +52,11 @@ class HellaSim {
       roleId: null,
       alive: true,
       chores: [],
+      longs: [], // [{ id, step, readyAt, done }]
+      held: {}, // long chore id -> ms already held (hold chores), kept across walks
       killReadyAt: 0,
       lampReadyAt: 0,
-      chore: null, // { station, at } while holding a chore
+      chore: null, // while holding: { station, at } or { long, step, at, need, hold }
       shieldUsed: false,
       lastPrint: null,
       trailUntil: 0, // a Ba3ati leaves prints until then (set by a kill)
@@ -92,7 +94,7 @@ class HellaSim {
     const p = this.playerBySocket(socket);
     if (!p) return;
     p.socket = null;
-    p.chore = null;
+    this.dropChore(p);
     // Match players keep their spot (they can come back and can still be found); free walkers go.
     if (!this.match) {
       this.players.delete(p.userId);
@@ -120,9 +122,11 @@ class HellaSim {
       p.roleId = m.roleId;
       p.alive = m.alive;
       p.shieldUsed = (info.shieldUsedBy || []).includes(m.userId);
-      p.chores = (info.chores || [])
-        .filter((c) => c.player === m.userId)
-        .map((c) => ({ station: c.station, done: !!c.done }));
+      const mine = (info.chores || []).filter((c) => c.player === m.userId);
+      p.chores = mine.filter((c) => c.station).map((c) => ({ station: c.station, done: !!c.done }));
+      p.longs = mine
+        .filter((c) => c.long)
+        .map((c) => ({ id: c.long, step: c.step || 0, readyAt: c.readyAt || 0, done: !!c.done }));
     }
     this.shields = new Set(info.shields || []);
     this.match = { phase: info.phase, endsAt: info.endsAt || null, progress: info.progress };
@@ -162,7 +166,7 @@ class HellaSim {
     this.match.phase = phase;
     this.match.endsAt = endsAt;
     this.footprints = [];
-    for (const p of this.players.values()) p.chore = null;
+    for (const p of this.players.values()) this.dropChore(p);
     this.emitter.toRoom("phase", { phase, endsAt });
   }
 
@@ -178,6 +182,8 @@ class HellaSim {
       p.shieldUsed = false;
       p.alive = true;
       p.chores = [];
+      p.longs = [];
+      p.held = {};
       p.chore = null;
       p.trailUntil = 0;
     }
@@ -197,6 +203,8 @@ class HellaSim {
         ? [...this.players.values()].filter((o) => o !== p && isBa3atiTeam(o.roleId)).map((o) => o.idx)
         : [],
       chores: p.chores,
+      // Its own field: older apps read every entry of chores as a station.
+      long: p.longs.map((l) => ({ ...l, heldMs: p.held[l.id] || 0 })),
       progress: this.match.progress,
       killReadyAt: ba3ati ? p.killReadyAt : null,
       trailUntil: ba3ati ? p.trailUntil : null,
@@ -217,7 +225,7 @@ class HellaSim {
     const p = this.players.get(userId);
     if (!p || !p.alive) return;
     p.alive = false;
-    p.chore = null;
+    this.dropChore(p);
     if (this.match) this.sendMatch(p);
   }
 
@@ -262,7 +270,7 @@ class HellaSim {
 
   applyKill(killer, victim, now = Date.now()) {
     victim.alive = false;
-    victim.chore = null;
+    this.dropChore(victim, now);
     killer.killReadyAt = now + H.KILL_COOLDOWN_MS;
     killer.trailUntil = now + H.TRAIL_MS;
     killer.lastPrint = null;
@@ -315,6 +323,7 @@ class HellaSim {
     if (!chore) return "not_allowed";
     if (chore.done) return "done";
     if (!H.withinTiles(p, H.posOf(s), H.CHORE_RANGE_TILES)) return "too_far";
+    this.dropChore(p, now);
     p.chore = { station: stationId, at: now };
     return null;
   }
@@ -339,6 +348,62 @@ class HellaSim {
     p.chore = null;
     const c = p.chores.find((x) => x.station === stationId);
     if (c) c.done = true;
+  }
+
+  /** Starts the current step of a long chore. Returns the ack: { ok, holdMs, step } or { ok: false, reason }. */
+  longStart(userId, id, now = Date.now()) {
+    const p = this.players.get(userId);
+    const lc = H.longChoreById(this.level, id);
+    const mine = p && p.longs.find((l) => l.id === id);
+    if (!this.walking() || !lc || !mine) return { ok: false, reason: "not_allowed" };
+    if (mine.done) return { ok: false, reason: "done" };
+    const spot = H.longSteps(this.level, id)[mine.step];
+    if (!spot) return { ok: false, reason: "not_allowed" };
+    if (!H.withinTiles(p, H.posOf(spot), H.CHORE_RANGE_TILES)) return { ok: false, reason: "too_far" };
+    if (lc.kind === "timed" && mine.step > 0 && now < mine.readyAt) return { ok: false, reason: "wait", readyAt: mine.readyAt };
+    this.dropChore(p, now);
+    const hold = lc.kind === "hold";
+    const holdMs = hold ? Math.max(0, lc.holdMs - (p.held[id] || 0)) : H.STEP_HOLD_MS;
+    p.chore = { long: id, step: mine.step, at: now, need: holdMs, hold };
+    return { ok: true, holdMs, step: mine.step };
+  }
+
+  longReady(userId, id, now = Date.now()) {
+    const p = this.players.get(userId);
+    const c = p && p.chore;
+    if (!this.walking() || !c || c.long !== id) return false;
+    if (now - c.at < c.need - CHORE_SLACK_MS) return false;
+    return H.withinTiles(p, this.choreSpot(p), H.CHORE_RANGE_TILES);
+  }
+
+  /** The step the sim has for this long chore (the action checks Mongo agrees). */
+  longStep(userId, id) {
+    const l = this.players.get(userId)?.longs.find((x) => x.id === id);
+    return l ? l.step : -1;
+  }
+
+  markLongStep(userId, id, { step, readyAt, done }) {
+    const p = this.players.get(userId);
+    if (!p) return;
+    p.chore = null;
+    const l = p.longs.find((x) => x.id === id);
+    if (l) Object.assign(l, { step, readyAt: readyAt || 0, done });
+    delete p.held[id];
+  }
+
+  /** Where the chore in progress is done: its station, or the long chore's current step. */
+  choreSpot(p) {
+    const c = p.chore;
+    if (!c) return null;
+    if (c.station) return H.posOf(H.stationById(this.level, c.station));
+    return H.posOf(H.longSteps(this.level, c.long)[c.step]);
+  }
+
+  /** Stops the chore in progress; a hold chore keeps the time already held. */
+  dropChore(p, now = Date.now()) {
+    const c = p.chore;
+    if (c && c.hold) p.held[c.long] = (p.held[c.long] || 0) + Math.min(c.need, Math.max(0, now - c.at));
+    p.chore = null;
   }
 
   // ---- movement ----
@@ -381,10 +446,7 @@ class HellaSim {
     p.x = x;
     p.y = y;
     // Walking away from a station drops the chore in progress.
-    if (p.chore) {
-      const s = H.stationById(this.level, p.chore.station);
-      if (!H.withinTiles(p, H.posOf(s), H.CHORE_RANGE_TILES)) p.chore = null;
-    }
+    if (p.chore && !H.withinTiles(p, this.choreSpot(p), H.CHORE_RANGE_TILES)) this.dropChore(p, now);
     return true;
   }
 

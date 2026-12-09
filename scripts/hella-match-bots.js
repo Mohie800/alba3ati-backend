@@ -20,7 +20,40 @@ const log = (...a) => console.log(`[${((Date.now() - T0) / 1000).toFixed(1)}s]`,
 const T0 = Date.now();
 const stats = { kills: 0, reports: 0, chores: 0, corrections: 0, shields: 0, blocked: 0, printsSeen: 0, meetings: [], rejected: {} };
 
+// Per level: bit 1 = a body can walk straight to the tile on the right, bit 2 = to the tile below.
+// Open tiles alone aren't enough: a thin post between two tile centres would hold a bot there forever.
+let edges = null;
+function edgesOf(level) {
+  if (edges && edges.level === level) return edges.bits;
+  const bits = new Uint8Array(level.w * level.h);
+  const clear = (ax, ay, bx, by) => {
+    for (let i = 0; i <= 8; i++) if (!H.canStand(level.collide, ax + ((bx - ax) * i) / 8, ay + ((by - ay) * i) / 8)) return false;
+    return true;
+  };
+  for (let ty = 0; ty < level.h; ty++)
+    for (let tx = 0; tx < level.w; tx++) {
+      const cx = H.tileCenter(tx);
+      const cy = H.tileCenter(ty);
+      if (tx + 1 < level.w && clear(cx, cy, cx + H.TILE, cy)) bits[ty * level.w + tx] |= 1;
+      if (ty + 1 < level.h && clear(cx, cy, cx, cy + H.TILE)) bits[ty * level.w + tx] |= 2;
+    }
+  edges = { level, bits };
+  return bits;
+}
+
+/** Tile-centre path over clear edges; over open tiles if that finds none (a start off the grid). */
 function bfs(from, to) {
+  const bits = edgesOf(LEVEL);
+  const W = LEVEL.w;
+  const open = (x, y, nx, ny) => {
+    if (nx < 0 || ny < 0 || nx >= W || ny >= LEVEL.h) return false;
+    if (nx !== x) return bits[y * W + Math.min(x, nx)] & 1;
+    return bits[Math.min(y, ny) * W + x] & 2;
+  };
+  return search(from, to, open) || search(from, to, (_x, _y, nx, ny) => !H.isSolid(LEVEL.solid, nx, ny)) || [];
+}
+
+function search(from, to, open) {
   const W = LEVEL.w;
   const key = (x, y) => y * W + x;
   const prev = new Int32Array(LEVEL.w * LEVEL.h).fill(-1);
@@ -33,12 +66,12 @@ function bfs(from, to) {
     for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
       const nx = x + dx;
       const ny = y + dy;
-      if (H.isSolid(LEVEL.solid, nx, ny) || prev[key(nx, ny)] !== -1) continue;
+      if (!open(x, y, nx, ny) || prev[key(nx, ny)] !== -1) continue;
       prev[key(nx, ny)] = key(x, y);
       q.push([nx, ny]);
     }
   }
-  if (prev[key(to.tx, to.ty)] === -1) return [];
+  if (prev[key(to.tx, to.ty)] === -1) return null;
   const path = [];
   for (let k = key(to.tx, to.ty); k !== start; k = prev[k]) path.push({ x: H.tileCenter(k % W), y: H.tileCenter(Math.floor(k / W)) });
   return path.reverse();
@@ -140,8 +173,14 @@ class Bot {
       log(`bot${this.i} killed #${msg.target}`);
     }
     if (event === "report") stats.reports++;
-    if (event === "choreStart") this.choring = { station: msg.station, at: Date.now() };
-    if (event === "choreDone") {
+    if (event === "choreStart") this.choring = { at: Date.now(), holdMs: res.holdMs ?? H.CHORE_HOLD_MS };
+    if (event === "choreDone" && msg.long) {
+      this.choring = null;
+      const c = (this.match.long || []).find((x) => x.id === msg.long);
+      if (c) Object.assign(c, { step: res.step, readyAt: res.readyAt || 0, done: res.done });
+      if (res.done) stats.chores++;
+      log(`bot${this.i} long ${msg.long} → step ${res.step}${res.done ? " done" : ""}`, res.progress ? `${res.progress.done}/${res.progress.total}` : "");
+    } else if (event === "choreDone") {
       stats.chores++;
       this.choring = null;
       const c = this.match.chores.find((x) => x.station === msg.station);
@@ -156,18 +195,21 @@ class Bot {
       this.goal = t;
       this.path = bfs(tileOf(this.me), t);
     }
+    // Walks like the app: moveBody slides round the corners that tile-centre paths clip.
     let budget = STEP;
     while (budget > 0 && this.path.length) {
       const wp = this.path[0];
       const d = Math.hypot(wp.x - this.me.x, wp.y - this.me.y);
-      if (d <= budget) {
-        this.me = { x: wp.x, y: wp.y };
+      if (d < 1) {
         this.path.shift();
-        budget -= d;
-      } else {
-        this.me = { x: this.me.x + ((wp.x - this.me.x) * budget) / d, y: this.me.y + ((wp.y - this.me.y) * budget) / d };
-        budget = 0;
+        continue;
       }
+      const k = Math.min(1, budget / d);
+      const to = H.moveBody(LEVEL.collide, this.me.x, this.me.y, (wp.x - this.me.x) * k, (wp.y - this.me.y) * k);
+      const moved = Math.hypot(to.x - this.me.x, to.y - this.me.y);
+      this.me = to;
+      budget -= k * d;
+      if (moved < 0.5) break;
     }
     this.h.emit("input", { x: Math.round(this.me.x), y: Math.round(this.me.y), seq: ++this.seq });
     this.me = { x: Math.round(this.me.x), y: Math.round(this.me.y) };
@@ -202,12 +244,16 @@ class Bot {
     if (m.alive && this.bodies.some((b) => Math.hypot(b.x - this.me.x, b.y - this.me.y) <= H.REPORT_RANGE_TILES * H.TILE - 4)) {
       return this.emit("report", {});
     }
+    // Short chores first, then the long one step by step (waiting at the oven for the bread).
     const next = m.chores.find((c) => !c.done);
-    if (!next) return this.walkTo(H.posOf(LEVEL.drum));
-    const st = H.posOf(H.stationById(LEVEL, next.station));
+    const long = next ? null : (m.long || []).find((c) => !c.done);
+    if (!next && !long) return this.walkTo(H.posOf(LEVEL.drum));
+    const msg = next ? { station: next.station } : { long: long.id };
+    const st = H.posOf(next ? H.stationById(LEVEL, next.station) : H.longSteps(LEVEL, long.id)[long.step]);
     if (Math.hypot(st.x - this.me.x, st.y - this.me.y) > H.TILE / 2) return this.walkTo(st);
-    if (!this.choring) return this.emit("choreStart", { station: next.station });
-    if (Date.now() - this.choring.at >= H.CHORE_HOLD_MS + 150) this.emit("choreDone", { station: next.station });
+    if (long && Date.now() < (long.readyAt || 0)) return;
+    if (!this.choring) return this.emit("choreStart", msg);
+    if (Date.now() - this.choring.at >= this.choring.holdMs + 150) this.emit("choreDone", msg);
   }
 }
 

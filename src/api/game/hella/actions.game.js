@@ -115,7 +115,16 @@ function lamp(_io, sim, who, msg, ack) {
   replyOf(ack)(sim.useLamp(who.userId, msg && msg.lamp));
 }
 
+// A long chore is sent as { long: id }, a short one as { station: id }.
+const longIdOf = (msg) => (msg && typeof msg.long === "string" ? msg.long : null);
+
 function choreStart(_io, sim, who, msg, ack) {
+  const long = longIdOf(msg);
+  if (long) {
+    const res = sim.longStart(who.userId, long);
+    if (res.reason === "done") sim.resendMatch(who.userId);
+    return replyOf(ack)(res);
+  }
   const refused = sim.choreStart(who.userId, msg && msg.station);
   if (!refused) return replyOf(ack)({ ok: true, holdMs: H.CHORE_HOLD_MS });
   // A missed choreDone reply leaves the client showing a done chore as open: resync it.
@@ -123,8 +132,34 @@ function choreStart(_io, sim, who, msg, ack) {
   replyOf(ack)({ ok: false, reason: refused });
 }
 
+function longDone(io, sim, who, id, reply) {
+  if (!sim.longReady(who.userId, id)) return reply({ ok: false, reason: "not_ready" });
+  return withRoomLock(who.roomId, async () => {
+    if (!sim.longReady(who.userId, id)) return reply({ ok: false, reason: "not_ready" });
+    const room = await loadWalking(who.roomId);
+    const chore = room && room.hella.chores.find((c) => c.player === who.userId && c.long === id);
+    if (!chore || chore.done || (chore.step || 0) !== sim.longStep(who.userId, id)) return reply({ ok: false, reason: "not_allowed" });
+    const next = R.advanceLong(sim.level, id, chore.step || 0, Date.now());
+    chore.step = next.step;
+    chore.readyAt = next.readyAt ? new Date(next.readyAt) : null;
+    chore.done = next.done;
+    const progress = R.choreProgress(room.hella.chores);
+    if (next.done && !chore.fake && R.choresComplete(room.hella.chores)) {
+      sim.markLongStep(who.userId, id, next);
+      await finishGame(io, room, "2");
+      return reply({ ok: true, ...next, progress, win: "2" });
+    }
+    await room.save();
+    sim.markLongStep(who.userId, id, next);
+    if (next.done && !chore.fake) sim.setProgress(progress);
+    reply({ ok: true, ...next, progress });
+  });
+}
+
 function choreDone(io, sim, who, msg, ack) {
   const reply = replyOf(ack);
+  const long = longIdOf(msg);
+  if (long) return longDone(io, sim, who, long, reply);
   const station = msg && msg.station;
   if (!sim.choreReady(who.userId, station)) return reply({ ok: false, reason: "not_ready" });
   return withRoomLock(who.roomId, async () => {
