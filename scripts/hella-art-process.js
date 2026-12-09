@@ -71,6 +71,27 @@ const PIECES = {
   },
   well: { w: 2.3, shape: [[[0.1, 0.75], [0.25, 0.62], [0.5, 0.58], [0.75, 0.62], [0.88, 0.75], [0.8, 0.93], [0.5, 1], [0.18, 0.93]]] },
   baskets: { w: 2.6, shape: [rect(0.01, 0.4, 0.9, 0.92)] },
+  // Round 4: the big village.
+  oven: { w: 3.6, shape: [rect(0.05, 0.4, 0.63, 0.95), rect(0.74, 0.62, 0.98, 0.84)] },
+  // The building, the four porch posts and the water jar; the porch itself is open.
+  khalwa: {
+    w: 8,
+    sight: true,
+    shape: [
+      rect(0.08, 0.3, 0.93, 0.76),
+      rect(0.07, 0.94, 0.1, 0.99),
+      rect(0.335, 0.94, 0.365, 0.99),
+      rect(0.63, 0.94, 0.66, 0.99),
+      rect(0.9, 0.94, 0.93, 0.99),
+      rect(0.78, 0.86, 0.89, 0.98),
+    ],
+  },
+  saqia: { w: 4.5, shape: [rect(0.28, 0.72, 0.97, 0.98), rect(0.02, 0.74, 0.28, 0.9)] },
+  field: { w: 6, flat: true },
+  "canal-gate": { w: 2.5, flat: true },
+  fodder: { w: 2.6, shape: [rect(0.08, 0.45, 0.95, 0.88)] },
+  // walk: [u0, v0, u1, v1] of the deck, kept open over the river.
+  jetty: { w: 6, flat: true, walk: [0.1, 0.15, 0.97, 1] },
 };
 // Sheets of small decals (3 columns × 2 rows) cut into grass-1… : flat, no collision.
 const DECAL_SHEETS = { grass: { file: "grass-tufts.jpg", w: 0.8 } };
@@ -391,6 +412,11 @@ async function main() {
       .toFile(path.join(spritesDir, out));
   };
   for (const b of ["use", "report", "kill", "map", "mic"]) await fit(await key(raw(`btn-${b}.jpg`)), 256, `btn-${b}.png`);
+  // Round 4 icons (on green): the new stations, and long chores as icon-long-<chore>.
+  const greenIcons = { khalwa: "khalwa", graves: "graves", mashra3: "mashra3" };
+  for (const [chore, f] of Object.entries({ water: "water-carry", lamps: "lamps", canal: "canal", bread: "bread", fodder: "fodder" }))
+    greenIcons[`long-${chore}`] = f;
+  for (const [id, f] of Object.entries(greenIcons)) await fit(await key(raw(`icon-${f}.jpg`)), 256, `icon-${id}.png`);
   // Cut-outs scaled by height (ghost floats like a villager frame) or width.
   // keepX: share of the trimmed width to keep, from the left (drops a loose cap beside the jerrycan).
   const trimmed = async (file, out, { width, height, mode, keepX = 1 }) => {
@@ -435,7 +461,16 @@ async function main() {
     await writeRaw(shade, FACE, FACE, path.join(spritesDir, `face-${who}-shade.png`));
   }
   await trimmed("fx-kill.jpg", "fx-kill.png", { width: 384 });
-  for (const [f, w, keepX] of [["mg-pump-handle", 560], ["mg-jerrycan", 300, 0.84], ["mg-grain-sack", 300], ["mg-goat", 180]])
+  for (const [f, w, keepX] of [
+    ["mg-pump-handle", 560],
+    ["mg-jerrycan", 300, 0.84],
+    ["mg-grain-sack", 300],
+    ["mg-goat", 180],
+    ["mg-tablet", 96],
+    ["mg-match", 300],
+    ["mg-flame", 56],
+    ["mg-rope-end", 280],
+  ])
     await trimmed(`${f}.jpg`, `${f}.png`, { width: w, keepX });
   // Market goods: a 3×2 sheet.
   const goods = await key(raw("mg-souq-goods.jpg"));
@@ -450,7 +485,7 @@ async function main() {
     await fit(part, 192, `mg-good-${i + 1}.png`);
   }
   // Full scenes: mini-game backgrounds and splashes (opaque).
-  for (const f of ["mg-dunki", "mg-mill", "mg-souq", "mg-zariba"])
+  for (const f of ["mg-dunki", "mg-mill", "mg-souq", "mg-zariba", "mg-khalwa", "mg-graves", "mg-mashra3"])
     await sharp(raw(`${f}.jpg`)).resize(768, 768).png().toFile(path.join(spritesDir, `${f}.png`));
   for (const f of ["splash-report", "splash-drum", "splash-killed"])
     await sharp(raw(`${f}.jpg`)).resize({ width: 1280 }).png().toFile(path.join(spritesDir, `${f}.png`));

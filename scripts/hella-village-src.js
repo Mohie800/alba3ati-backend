@@ -35,7 +35,6 @@ const pieces = JSON.parse(
 );
 // ---- layout (tile units; foot = y of the line where the piece meets the ground; then the station it serves) ----
 
-// Stand-in = an existing piece holding the place of art that isn't drawn yet (see plans/hella-big-map.md).
 const PROPS = [
   // الديوان: the ring centred on the drum
   ["diwan", 60.5, 48.5 + 242 / 2 / T],
@@ -64,6 +63,7 @@ const PROPS = [
   ["felucca", 117, 31],
   ["felucca", 118.5, 38],
   ["baskets", 108, 31.5],
+  ["jetty", 116.5, 34],
   // المقابر
   ["graves", 9.5, 75],
   ["graves", 19.5, 75.5],
@@ -72,26 +72,26 @@ const PROPS = [
   ["graves", 15, 93],
   ["tree-neem", 27, 74],
   ["tree-neem", 4, 81],
-  // الفرن (stand-in: rakuba for the oven)
-  ["rakuba", 40, 74],
+  // الفرن
+  ["oven", 40, 74],
   ["firewood", 45, 75.5],
   ["zir", 35.5, 75],
-  // الخلوة (stand-in: house-large for the khalwa), its water jar, its yard
-  ["house-large", 57, 80, "khalwa"],
-  ["zir", 64.5, 81],
+  // الخلوة and its yard
+  ["khalwa", 57, 80, "khalwa"],
   ["angareeb", 55, 85.5],
   ["angareeb", 61, 86],
-  // الجروف (stand-ins: well for the saqia, bushes for the crops)
-  ["well", 111, 70],
-  ["baskets", 93, 70.5],
-  ["bush", 97, 74],
-  ["bush", 103, 75],
-  ["bush", 95, 81],
-  ["bush", 101, 82],
-  ["bush", 107, 83],
-  ["bush", 94, 88],
-  ["bush", 100, 89],
-  ["bush", 106, 90],
+  // الجروف: the saqia feeds three rows of fields through three gates
+  ["saqia", 111, 70],
+  ["fodder", 93, 70.5],
+  ["field", 98, 75.5],
+  ["field", 105, 75.5],
+  ["canal-gate", 104, 78.5],
+  ["field", 100.5, 82],
+  ["field", 107, 82],
+  ["canal-gate", 98, 85.5],
+  ["field", 96.5, 89],
+  ["field", 103.5, 89],
+  ["canal-gate", 100, 91.5],
   // houses: blocks round the plaza, narrow alleys between them
   ["house-large", 38, 11],
   ["house-small", 48.5, 10.5],
@@ -187,9 +187,9 @@ const STATION_LABELS = {
 // The use point is the tile just in front of the station's prop, so Use only lights up at the prop itself.
 const STATIONS = [
   ...PROPS.filter((p) => p[3]).map(([, cx, foot, id]) => ({ id, tx: Math.floor(cx), ty: Math.floor(foot) })),
-  // No prop yet: the graveyard lantern, and the landing where the boats are tied.
+  // The graveyard lantern is a lamp the scene draws; the landing's use point is on the jetty deck.
   { id: "graves", tx: 15, ty: 80 },
-  { id: "mashra3", tx: 111, ty: 34 },
+  { id: "mashra3", tx: 117, ty: 33 },
 ].map((s) => ({ ...s, label: STATION_LABELS[s.id] }));
 const DRUM = { tx: 60, ty: 48 };
 const LAMPS = [
@@ -223,16 +223,16 @@ const ZONES = [
 // Long chores: steps in order. The server doesn't read these yet ("step" places are ignored by levelFromTiled).
 const STEPS = [
   ["water", "املا من البحر", 113, 43],
-  ["water", "كُب في زير الخلوة", 64, 82],
+  ["water", "كُب في زير الخلوة", 60, 80],
   ["lamps", "فانوس السوق 1", 69, 9],
   ["lamps", "فانوس السوق 2", 82, 7],
   ["lamps", "فانوس السوق 3", 95, 9],
   ["lamps", "فانوس السوق 4", 96, 23],
-  ["canal", "شغّل الساقية", 110, 71],
+  ["canal", "شغّل الساقية", 111, 70],
   ["canal", "الجدول الأول", 104, 78],
   ["canal", "الجدول التاني", 98, 85],
-  ["canal", "الجدول التالت", 95, 90],
-  ["bread", "خت العجين في الفرن", 40, 75],
+  ["canal", "الجدول التالت", 100, 91],
+  ["bread", "خت العجين في الفرن", 40, 74],
   ["grind", "اطحن العيش", 19, 16],
   ["fodder", "شيل العلف", 93, 71],
   ["fodder", "ودّي العلف للزريبة", 21, 51],
@@ -437,8 +437,8 @@ function buildWalls() {
   return walls;
 }
 
-/** Rectangles (world px) covering the cells where the water weight is over half. */
-function waterRects(weight) {
+/** Rectangles (world px) covering the cells where the water weight is over half, except under dry (decks). */
+function waterRects(weight, dry = []) {
   const cell = H.COLLIDE_CELL;
   const per = (SPLAT * cell) / T; // splat texels per collision cell
   const cw = (W * T) / cell;
@@ -446,6 +446,9 @@ function waterRects(weight) {
   const wet = (cx, cy) => {
     const sx = Math.min(W * SPLAT - 1, Math.floor((cx + 0.5) * per));
     const sy = Math.min(HT * SPLAT - 1, Math.floor((cy + 0.5) * per));
+    const x = (cx + 0.5) * cell;
+    const y = (cy + 0.5) * cell;
+    if (dry.some((d) => x >= d.x0 && x < d.x1 && y >= d.y0 && y < d.y1)) return false;
     return weight[sy * W * SPLAT + sx] >= 128;
   };
   const rows = [];
@@ -655,7 +658,15 @@ async function main() {
       if (a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1)
         console.log(`overlap: ${a.p.name} (${a.p.cx}, ${a.p.foot}) and ${b.p.name} (${b.p.cx}, ${b.p.foot})`);
     }
-  for (const r of waterRects(weights.get(RIVER)))
+  const decks = placed
+    .filter((p) => pieces[p.name].walk)
+    .map((p) => {
+      const [sl, st, sw, sh] = pieces[p.name].solidBox;
+      const [u0, v0, u1, v1] = pieces[p.name].walk;
+      const top = p.box.bottom - p.box.h;
+      return { x0: p.box.x + (sl + u0 * sw) * K, x1: p.box.x + (sl + u1 * sw) * K, y0: top + (st + v0 * sh) * K, y1: top + (st + v1 * sh) * K };
+    });
+  for (const r of waterRects(weights.get(RIVER), decks))
     shapes.push({ id: nextId++, name: "river", type: "", x: r.x, y: r.y, width: r.w, height: r.h, rotation: 0, visible: true });
 
   for (const f of fs.readdirSync(path.join(artDir, "sprites")).filter((n) => !n.startsWith("face-")))
