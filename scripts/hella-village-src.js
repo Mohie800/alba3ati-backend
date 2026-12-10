@@ -237,7 +237,7 @@ const ZONES = [
 // Long chores (H.LONG_CHORES): [chore, label, tx, ty], each chore's steps in order. checkLevel checks them like stations.
 const STEPS = [
   ["water", "املا من البحر", 83, 32],
-  ["water", "كُب في زير الخلوة", 45, 60],
+  ["water", "املى زير الخلوة", 45, 60],
   ["lamps", "فانوس السوق 1", 52, 7],
   ["lamps", "فانوس السوق 2", 62, 5],
   ["lamps", "فانوس السوق 3", 71, 7],
@@ -516,7 +516,12 @@ function footprint(p) {
 // ---- blocks ----
 
 const CUTS = [2, 4, 6]; // wall lengths cut from hosh-wall / hosh-side (both a bit over 6 tiles long)
+const FIT_CUTS = [1, ...CUTS]; // also 1 tile long, to fill a stretch exactly instead of running past its ends
 const SIDE_FACE = 1.5; // tiles of hosh-side's end face, below the strip
+const PX = 1 / T; // one world px: a corner's ground sits this much lower, so it's drawn over the walls it joins
+const CORNER_OVERLAP = 0.2; // tiles a side strip runs under a corner's strip arm
+const CORNER_CLEAR = 1.8; // tiles from an outer corner kept free of gates (the strip and the corner's arm)
+const INNER_CLEAR = 1.1; // the same where the wall runs on into the block (an inner corner)
 // Each quarter has its own houses; the mud ones are the old house-small / house-large.
 const quarterOf = (x, y) => (y < 20 ? "-white" : x >= 54 ? "-brick" : "");
 // Landmarks, seen over the walls: the mosque faces the upper road, the water tank stands in a yard.
@@ -532,13 +537,33 @@ const LANDMARKS = [
   const v = pieces["hosh-side"];
   const sw = v.solidBox[2];
   const face = SIDE_FACE * ART;
-  for (const L of CUTS) {
+  for (const L of FIT_CUTS) {
     pieces[`hosh-wall-${L}`] = { ...h, px: [L * ART, h.px[1]], solidBox: [0, h.solidBox[1], L * ART, h.solidBox[3]] };
     const end = L * ART + face;
     pieces[`hosh-side-end-${L}`] = { ...v, px: [sw, end + v.foot], solidBox: [0, 0, sw, end], shape: [rectShape(0.1, face / end, 0.9, 1)] };
     // The strip's ground line is the end face's height below the image (3/4 view: tops are drawn raised).
     pieces[`hosh-side-${L}`] = { ...v, px: [sw, L * ART], foot: -face, solidBox: [0, 0, sw, L * ART], shape: [rectShape(0.1, face / (L * ART), 0.9, 1 + face / (L * ART))] };
   }
+}
+// Corners (hosh-corner-tl/tr/bl/br) are drawn over the turn; the side strip stops short under their strip arm,
+// so each corner blocks the side wall's ground it took over: from the block edge down to where the strip
+// resumes (top corners), or from where the strip stops to the wall along the street (bottom corners).
+const WALL_H = pieces["hosh-wall"].solidBox[3] / ART;
+const CORNER_ARM = (pieces["hosh-corner-tl"].px[1] - pieces["hosh-wall"].solidBox[3]) / ART; // strip arm length
+// Where the side strip resumes below a top corner / stops above a bottom corner, from the street wall's foot.
+const SIDE_BELOW_TOP = CORNER_ARM - CORNER_OVERLAP + SIDE_FACE;
+const SIDE_ABOVE_BOTTOM = WALL_H + CORNER_ARM - CORNER_OVERLAP - SIDE_FACE;
+for (const name of ["hosh-corner-tl", "hosh-corner-tr", "hosh-corner-bl", "hosh-corner-br"]) {
+  const c = pieces[name];
+  const top = name.includes("-t");
+  const [off, sw] = c.strip;
+  const u0 = (off + 0.1 * sw) / c.px[0];
+  const u1 = (off + 0.9 * sw) / c.px[0];
+  // v in the solid box, which ends at the street wall's foot; y0 / y1 are tiles from that foot.
+  const h = c.solidBox[3] / ART;
+  const v = (y) => (y + h) / h;
+  const [y0, y1] = top ? [-0.55, SIDE_BELOW_TOP + 0.1] : [-SIDE_ABOVE_BOTTOM - 0.1, 0];
+  Object.assign(c, { sight: true, shape: [rectShape(u0, v(y0), u1, v(y1))] });
 }
 // The ground inside the blocks, darkened so it reads as out of bounds: a flat shade stretched over each block.
 const SHADE = { r: 28, g: 16, b: 6, alpha: 0.42 };
@@ -573,7 +598,7 @@ async function writeWallCuts() {
   const cut = (src, e, file) => sharp(path.join(artDir, "pieces", src)).extract(e).png().toFile(path.join(outDir, "art", file));
   const [hw, hh] = pieces["hosh-wall"].px;
   const [vw, vh] = pieces["hosh-side"].px;
-  for (const L of CUTS) {
+  for (const L of FIT_CUTS) {
     const w = L * ART;
     await cut("hosh-wall.png", { left: Math.round(((hw - w) * L) / 7), top: 0, width: w, height: hh }, `hosh-wall-${L}.png`);
     const end = pieces[`hosh-side-end-${L}`].px[1];
@@ -618,18 +643,51 @@ function blockPieces() {
       put(L, x > start || covered === "start" ? end - L : start);
     }
   };
+  // A stretch with nothing to hide an overshoot at either end (corners, the side strip between two corners):
+  // the pieces overlap each other instead.
+  const fill = (start, end, put) => {
+    let x = start;
+    for (; end - x >= 6 - 1e-6; x += 6) put(6, x);
+    const r = end - x;
+    if (r <= 1e-6) return;
+    if (r < 1) return put(1, end - 1); // runs up under the top corner's strip arm, below its turn
+    const a = [...FIT_CUTS].reverse().find((l) => l <= r + 1e-6);
+    if (x === start) put(a, x);
+    if (r - a > 1e-6 || x > start) {
+      const b = FIT_CUTS.find((l) => l >= (x === start ? r - a : r) - 1e-6);
+      put(b, end - b);
+    }
+  };
   const rand = rng(777);
   const walls = [];
   const gates = [];
+  const corners = [];
+  // A corner piece whose strip lies on the side wall at x; ground = the street wall's foot.
+  const cornerAt = (name, x, ground) => {
+    const c = pieces[name];
+    const x0 = x - (c.strip[0] + c.strip[1] / 2) / ART;
+    corners.push({ name, cx: x0 + (c.solidBox[0] + c.solidBox[2] / 2) / ART, foot: ground + PX });
+  };
+  // Room kept free of gates at a run's end, by what's past it: open ground (outer corner) or more block (inner).
+  const turnRoom = (c) => (c === "." ? CORNER_CLEAR : c === "#" ? INNER_CLEAR : 0.5);
   const houses = [];
   const taken = LANDMARKS.map((m) => imageRect(m.name, m.cx, m.foot));
   // A stretch of wall along a street, with a gate in it now and then.
-  const wallLine = (x0, x1, foot, gateChance, covered) => {
+  // m0 / m1: room kept free of gates at each end (more at an outer corner). The random draws are the same
+  // whatever the room, so the rest of the village doesn't move.
+  const wallLine = (x0, x1, foot, gateChance, covered, m0 = 0.5, m1 = 0.5) => {
     const gate = rand() < 0.5 ? "hosh-gate-blue" : "hosh-gate-teal";
     const gw = solidWidth(gate);
-    const put = (a, b, covered) => b - a > 0.05 && lay(a, b, (L, x) => walls.push({ name: `hosh-wall-${L}`, cx: x + L / 2, foot }), covered);
-    if (x1 - x0 >= gw + 1 && rand() < gateChance) {
-      const g0 = x0 + 0.5 + rand() * (x1 - x0 - gw - 1);
+    // covered: the end under a house front or a gate, which may hide an overshoot; with none, fit exactly.
+    const put = (a, b, covered) => {
+      if (b - a <= 0.05) return;
+      const wall = (L, x) => walls.push({ name: `hosh-wall-${L}`, cx: x + L / 2, foot });
+      if (covered) lay(a, b, wall, covered);
+      else fill(a, b, wall);
+    };
+    const roll = x1 - x0 >= gw + 1 && rand() < gateChance ? rand() : null;
+    if (roll !== null && x1 - x0 >= gw + m0 + m1) {
+      const g0 = x0 + m0 + roll * (x1 - x0 - gw - m0 - m1);
       gates.push({ name: gate, cx: g0 + gw / 2, foot });
       put(x0, g0 + 0.2, covered === "start" ? "start" : "end");
       put(g0 + gw - 0.2, x1, covered === "end" ? "end" : "start");
@@ -642,7 +700,7 @@ function blockPieces() {
         const x0 = a * CELL - reach(at(a - 1, cy));
         const x1 = (b + 1) * CELL + reach(at(b + 1, cy));
         if (dy < 0) {
-          wallLine(x0, x1, y + 0.5, 0.35);
+          wallLine(x0, x1, y + 0.5, 0.35, undefined, turnRoom(at(a - 1, cy)), turnRoom(at(b + 1, cy)));
           continue;
         }
         // Houses face the street where the block behind is deep enough for their roofs; walls and gates between.
@@ -683,10 +741,11 @@ function blockPieces() {
         fronts.sort((p, q) => p[0] - q[0]);
         let from = x0;
         for (const [f0, f1] of fronts) {
-          if (f0 - from > 0.3) wallLine(from, f0 + 0.3, y - 0.02, 0.5, "end");
+          if (f0 - from > 0.3) wallLine(from, f0 + 0.3, y - 0.02, 0.5, "end", from === x0 ? turnRoom(at(a - 1, cy)) : 0.5);
           from = Math.max(from, f1 - 0.3);
         }
-        if (x1 - from > 0.3) wallLine(from, x1, y - 0.02, 0.5, fronts.length ? "start" : undefined);
+        if (x1 - from > 0.3)
+          wallLine(from, x1, y - 0.02, 0.5, fronts.length ? "start" : undefined, from === x0 ? turnRoom(at(a - 1, cy)) : 0.5, turnRoom(at(b + 1, cy)));
       }
   for (let cx = 0; cx < cols; cx++)
     for (const dx of [-1, 1])
@@ -694,9 +753,36 @@ function blockPieces() {
         const x = dx < 0 ? cx * CELL + 0.6 : (cx + 1) * CELL - 0.6;
         const y0 = a * CELL - reach(at(cx, a - 1));
         const y1 = (b + 1) * CELL + reach(at(cx, b + 1));
-        const end = [...CUTS].reverse().find((l) => l <= y1 - y0 + 1e-6) ?? CUTS[0];
+        const strip = (L, y) => walls.push({ name: `hosh-side-${L}`, cx: x, foot: y + L });
+        // Where the side wall meets a wall along a street. Outer corner: the block ends there and the wall
+        // turns round it (the street wall's foot is the block's top + 0.5 or bottom − 0.02). Inner corner: the
+        // block steps out there and the side wall meets the street wall along the step; seen from the
+        // south that's the same L, mirrored (a ┌ on the block's right side, a ┐ on its left).
+        const [own, other] = dx < 0 ? ["l", "r"] : ["r", "l"];
+        const turn = (c, outer, inner, cellY) => {
+          const foot = c === "." ? outer : c === "#" && at(cx + dx, cellY) === "#" ? inner : null;
+          if (foot === null) return null;
+          // A house front (or the mosque) over the end hides the join already.
+          const hidden = [...houses, ...LANDMARKS.filter((m) => !m.deco)].some(
+            (h) => Math.abs(h.foot - foot) < 0.05 && Math.abs(h.cx - x) < solidWidth(h.name) / 2 + 0.65,
+          );
+          return hidden ? null : { foot, letter: c === "." ? own : other };
+        };
+        const top = turn(at(cx, a - 1), a * CELL + 0.5, a * CELL - 0.02, a - 1);
+        const bot = turn(at(cx, b + 1), (b + 1) * CELL - 0.02, (b + 1) * CELL + 0.5, b + 1);
+        const topTurn = !!top;
+        const ys = top ? top.foot + SIDE_BELOW_TOP : y0;
+        if (top) cornerAt(`hosh-corner-t${top.letter}`, x, top.foot);
+        if (bot) {
+          cornerAt(`hosh-corner-b${bot.letter}`, x, bot.foot);
+          fill(ys, bot.foot - SIDE_ABOVE_BOTTOM, strip);
+          continue;
+        }
+        // Under a top corner the end piece's strip must stay below the corner's turn.
+        const cuts = topTurn ? FIT_CUTS : CUTS;
+        const end = [...cuts].reverse().find((l) => l <= y1 - ys + (topTurn ? SIDE_FACE : 0) + 1e-6) ?? cuts[0];
         walls.push({ name: `hosh-side-end-${end}`, cx: x, foot: y1 });
-        if (y1 - end - y0 > 0.05) lay(y0, y1 - end + 0.3, (L, y) => walls.push({ name: `hosh-side-${L}`, cx: x, foot: y + L }), "end");
+        if (y1 - end - ys > 0.05) lay(ys, y1 - end + 0.3, strip, "end");
       }
   // Inside: roofs and trees seen over the walls (nobody can reach them, so no collision).
   // mx keeps clear of the side walls, my of the walls along the top and bottom.
@@ -718,7 +804,7 @@ function blockPieces() {
       taken.push(r);
       deco.push({ name, cx, foot, deco: true });
     }
-  return [...walls, ...gates, ...LANDMARKS, ...houses, ...deco];
+  return [...walls, ...gates, ...corners, ...LANDMARKS, ...houses, ...deco];
 }
 
 // ---- Tiled output ----

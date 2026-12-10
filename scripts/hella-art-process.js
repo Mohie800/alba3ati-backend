@@ -128,6 +128,89 @@ async function straighten(buf) {
   }
   return sharp(out, { raw: { width: w, height: h, channels: 4 } }).png().toBuffer();
 }
+// Round 6: where a compound wall turns. Drawn over the straight pieces (no collision of their own), so each is
+// fitted to them: the across arm as tall as hosh-wall, the strip as wide as hosh-side (Gemini drew it narrower).
+const CORNERS = {
+  "hosh-corner-bl": { left: true, top: false },
+  "hosh-corner-br": { left: false, top: false },
+  "hosh-corner-tl": { left: true, top: true },
+  "hosh-corner-tr": { left: false, top: true },
+};
+const CORNER_ARM = 0.4; // tiles of the across arm kept past the strip
+const CORNER_STRIP = 0.6; // tiles of the strip kept past the across arm
+
+/** One corner: rows scaled so the across arm is wallH px tall, the strip's columns stretched to stripW px. */
+async function corner(file, { left, top }, wallH, stripW) {
+  const k = await key(file);
+  const { data, W, H } = k;
+  const alpha = (x, y) => data[(y * W + x) * 4 + 3];
+  const span = (y) => {
+    let l = -1;
+    let r = -1;
+    for (let x = 0; x < W; x++) if (alpha(x, y) > 200) (l < 0 && (l = x)), (r = x);
+    return [l, r];
+  };
+  // The across arm's rows, from a column well along it.
+  const solid = bbox(k, 230);
+  const colX = Math.round(solid.left + solid.width * (left ? 0.7 : 0.3));
+  let a0 = -1;
+  let a1 = -1;
+  for (let y = 0; y < H; y++) if (alpha(colX, y) > 128) (a0 < 0 && (a0 = y)), (a1 = y);
+  const s = wallH / (a1 - a0 + 1);
+  const armPx = Math.round(CORNER_ARM * ART);
+  const stripLen = Math.round(CORNER_STRIP * ART);
+  const outW = stripW + armPx;
+  const outH = wallH + stripLen;
+  const off = left ? 0 : armPx; // the strip's first column in the output
+  const [jl, jr] = span(top ? a1 + 4 : a0 - 4); // the strip just past the turn
+  const sample = (x, y, out, o) => {
+    const x0 = Math.max(0, Math.min(W - 2, Math.floor(x)));
+    const y0 = Math.max(0, Math.min(H - 2, Math.floor(y)));
+    const fx = Math.max(0, Math.min(1, x - x0));
+    const fy = Math.max(0, Math.min(1, y - y0));
+    let a = 0;
+    const c = [0, 0, 0];
+    for (const [dx, dy, w] of [[0, 0, (1 - fx) * (1 - fy)], [1, 0, fx * (1 - fy)], [0, 1, (1 - fx) * fy], [1, 1, fx * fy]]) {
+      const i = ((y0 + dy) * W + x0 + dx) * 4;
+      const wa = w * data[i + 3];
+      a += wa;
+      for (let ch = 0; ch < 3; ch++) c[ch] += wa * data[i + ch];
+    }
+    out[o + 3] = Math.round(a);
+    for (let ch = 0; ch < 3; ch++) out[o + ch] = a > 0 ? Math.round(c[ch] / a) : 0;
+  };
+  const out = Buffer.alloc(outW * outH * 4);
+  for (let oy = 0; oy < outH; oy++) {
+    const across = top ? oy < wallH : oy >= stripLen;
+    const iy = a0 + (top ? oy : oy - stripLen) / s;
+    const [rl, rr] = across ? [jl, jr] : span(Math.max(0, Math.min(H - 1, Math.round(iy))));
+    if (rl < 0) continue;
+    for (let ox = 0; ox < outW; ox++) {
+      const inStrip = ox >= off && ox < off + stripW;
+      if (!inStrip && !across) continue;
+      const ix = inStrip ? rl + ((ox - off + 0.5) * (rr - rl + 1)) / stripW - 0.5 : left ? jr + 1 + (ox - off - stripW) / s : jl - (armPx - ox) / s;
+      sample(ix, iy, out, (oy * outW + ox) * 4);
+    }
+  }
+  // The across arm past the strip, for matching colour against hosh-wall like for like.
+  const arm = [];
+  for (let oy = top ? 0 : stripLen; oy < (top ? wallH : outH); oy++)
+    for (let ox = left ? stripW : 0; ox < (left ? outW : armPx); ox++) arm.push(...out.subarray((oy * outW + ox) * 4, (oy * outW + ox) * 4 + 4));
+  return { out, outW, outH, foot: top ? stripLen : 0, strip: [off, stripW], arm: Buffer.from(arm) };
+}
+
+/** Mean colour of the opaque pixels of an RGBA buffer. */
+function meanColour(buf) {
+  const sum = [0, 0, 0];
+  let n = 0;
+  for (let i = 0; i < buf.length; i += 4)
+    if (buf[i + 3] > 200) {
+      for (let c = 0; c < 3; c++) sum[c] += buf[i + c];
+      n++;
+    }
+  return sum.map((v) => v / Math.max(1, n));
+}
+
 // Sheets of small decals (3 columns × 2 rows) cut into grass-1… : flat, no collision.
 const DECAL_SHEETS = { grass: { file: "grass-tufts.jpg", w: 0.8 } };
 
@@ -369,6 +452,16 @@ async function main() {
     fs.writeFileSync(path.join(piecesDir, `${name}.png`), buf);
     meta[name] = { ...spec, px: [m.width, m.height], foot, solidBox };
     console.log(`${name}: ${m.width}x${m.height} foot ${foot}`);
+  }
+  // Corners take hosh-wall's height, hosh-side's width and hosh-wall's colour.
+  const wallRgb = meanColour(await sharp(path.join(piecesDir, "hosh-wall.png")).ensureAlpha().raw().toBuffer());
+  for (const [name, spec] of Object.entries(CORNERS)) {
+    const c = await corner(raw(`${name}.jpg`), spec, meta["hosh-wall"].solidBox[3], meta["hosh-side"].px[0]);
+    const gain = meanColour(c.arm).map((v, i) => wallRgb[i] / v);
+    for (let i = 0; i < c.out.length; i += 4) for (let ch = 0; ch < 3; ch++) c.out[i + ch] = Math.min(255, Math.round(c.out[i + ch] * gain[ch]));
+    await writeRaw(c.out, c.outW, c.outH, path.join(piecesDir, `${name}.png`));
+    meta[name] = { px: [c.outW, c.outH], foot: c.foot, solidBox: [0, 0, c.outW, c.outH - c.foot], strip: c.strip };
+    console.log(`${name}: ${c.outW}x${c.outH} foot ${c.foot}, colour gain ${gain.map((g) => g.toFixed(2)).join("/")}`);
   }
   for (const [prefix, sheet] of Object.entries(DECAL_SHEETS)) {
     const k = await key(raw(sheet.file));
