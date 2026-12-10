@@ -540,11 +540,36 @@ const LANDMARKS = [
     pieces[`hosh-side-${L}`] = { ...v, px: [sw, L * ART], foot: -face, solidBox: [0, 0, sw, L * ART], shape: [rectShape(0.1, face / (L * ART), 0.9, 1 + face / (L * ART))] };
   }
 }
+// The ground inside the blocks, darkened so it reads as out of bounds: a flat shade stretched over each block.
+const SHADE = { r: 28, g: 16, b: 6, alpha: 0.42 };
+pieces.shade = { flat: true, px: [16, 16], foot: 0, solidBox: [0, 0, 16, 16] };
+
+/** The blocks of GRID as rectangles (tiles): runs of # in a row, stacked where rows repeat. */
+function shadeRects() {
+  const out = [];
+  const open = new Map();
+  GRID.forEach((row, cy) => {
+    const next = new Map();
+    for (const m of row.matchAll(/#+/g)) {
+      const key = `${m.index},${m[0].length}`;
+      const r = open.get(key) || { x0: m.index * CELL, x1: (m.index + m[0].length) * CELL, y0: cy * CELL };
+      r.y1 = (cy + 1) * CELL;
+      next.set(key, r);
+      open.delete(key);
+    }
+    out.push(...open.values());
+    open.clear();
+    for (const [k, v] of next) open.set(k, v);
+  });
+  return [...out, ...open.values()];
+}
+
 function rectShape(x0, y0, x1, y1) {
   return [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
 }
 
 async function writeWallCuts() {
+  await sharp({ create: { width: 16, height: 16, channels: 4, background: SHADE } }).png().toFile(path.join(outDir, "art", "shade.png"));
   const cut = (src, e, file) => sharp(path.join(artDir, "pieces", src)).extract(e).png().toFile(path.join(outDir, "art", file));
   const [hw, hh] = pieces["hosh-wall"].px;
   const [vw, vh] = pieces["hosh-side"].px;
@@ -711,6 +736,8 @@ async function main() {
   await writeWallCuts();
   const ground = buildGround();
   placed.push(...scatterGrass(placed, ground));
+  // After the grass, so the tufts inside the blocks are dimmed too.
+  for (const r of shadeRects()) placed.push({ name: "shade", cx: (r.x0 + r.x1) / 2, foot: r.y1, size: [r.x1 - r.x0, r.y1 - r.y0] });
   const walls = buildWalls();
 
   // Editing tileset: one swatch per ground type, then the wall marker.
@@ -797,11 +824,12 @@ async function main() {
         path.join(artDir, "pieces", `${p.name}.png`),
         path.join(outDir, file),
       );
-    const w = spec.px[0] * K;
-    const h = spec.px[1] * K;
+    // size: [w, h] tiles, for a piece stretched to fit (the block shades).
+    const w = p.size ? p.size[0] * T : spec.px[0] * K;
+    const h = p.size ? p.size[1] * T : spec.px[1] * K;
     const footPx = spec.foot * K;
     const props = { ...(spec.flat ? { flat: true } : { foot: footPx }), ...(p.station ? { station: p.station } : {}) };
-    const solidCx = (spec.solidBox[0] + spec.solidBox[2] / 2) * K;
+    const solidCx = p.size ? w / 2 : (spec.solidBox[0] + spec.solidBox[2] / 2) * K;
     p.box = {
       x: Math.round(p.cx * T - solidCx),
       bottom: Math.round(p.foot * T + footPx),
