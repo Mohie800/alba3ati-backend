@@ -92,7 +92,42 @@ const PIECES = {
   fodder: { w: 2.6, shape: [rect(0.08, 0.45, 0.95, 0.88)] },
   // walk: [u0, v0, u1, v1] of the deck, kept open over the river.
   jetty: { w: 6, flat: true, walk: [0.1, 0.15, 0.97, 1] },
+  // Round 5. Compound walls stand 1.63 tiles, like house-large's yard wall; the village script cuts them to length.
+  "hosh-wall": { w: 6.7, sight: true, shape: [rect(0, 0.7, 1, 1)] },
+  "hosh-gate-blue": { w: 7.1, sight: true, shape: [rect(0, 0.7, 1, 1)] },
+  // base: the wall meets the ground this many tiles above the jar's feet.
+  "hosh-gate-teal": { w: 7, base: 0.17, sight: true, shape: [rect(0, 0.62, 1, 0.9)] },
+  // A wall running away from the camera: its top as a strip, its end face at the bottom. Drawn narrowing
+  // towards the top, so each row is stretched back to the full width.
+  "hosh-side": { w: 1.3, sight: true, straighten: true, shape: [rect(0.1, 0, 0.9, 1)] },
+  "house-small-white": { w: 6.5, sight: true, shape: [rect(0.01, 0.77, 0.99, 1)] },
+  "house-small-brick": { w: 6.5, sight: true, shape: [rect(0.01, 0.77, 0.99, 1)] },
+  "house-large-white": { w: 9, sight: true, shape: [rect(0.01, 0.4, 0.99, 1)] },
+  "house-large-brick": { w: 9, sight: true, shape: [rect(0.01, 0.4, 0.99, 1)] },
+  mosque: { w: 8, sight: true, shape: [rect(0.02, 0.86, 0.98, 1)] },
+  "water-tank": { w: 2.8, shape: [rect(0.12, 0.95, 0.88, 1)] },
 };
+
+/** Stretches every row's opaque span to the image's full width (a strip drawn in perspective made straight). */
+async function straighten(buf) {
+  const { data, info } = await sharp(buf).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  const { width: w, height: h } = info;
+  const out = Buffer.alloc(w * h * 4);
+  for (let y = 0; y < h; y++) {
+    let l = -1;
+    let r = -1;
+    for (let x = 0; x < w; x++) if (data[(y * w + x) * 4 + 3] > 128) (l < 0 && (l = x)), (r = x);
+    if (l < 0) continue;
+    for (let x = 0; x < w; x++) {
+      const t = l + ((x + 0.5) / w) * (r - l + 1) - 0.5;
+      const a = Math.max(l, Math.min(r, Math.floor(t)));
+      const b = Math.min(r, a + 1);
+      const k = Math.max(0, Math.min(1, t - a));
+      for (let c = 0; c < 4; c++) out[(y * w + x) * 4 + c] = Math.round(data[(y * w + a) * 4 + c] * (1 - k) + data[(y * w + b) * 4 + c] * k);
+    }
+  }
+  return sharp(out, { raw: { width: w, height: h, channels: 4 } }).png().toBuffer();
+}
 // Sheets of small decals (3 columns × 2 rows) cut into grass-1… : flat, no collision.
 const DECAL_SHEETS = { grass: { file: "grass-tufts.jpg", w: 0.8 } };
 
@@ -323,7 +358,13 @@ async function main() {
 
   const meta = {};
   for (const [name, spec] of Object.entries(PIECES)) {
-    const { buf, foot, solidBox } = await cutout(raw(`${name}.jpg`), spec.w * ART, spec.key);
+    let { buf, foot, solidBox } = await cutout(raw(`${name}.jpg`), spec.w * ART, spec.key);
+    if (spec.straighten) {
+      const crop = { left: solidBox[0], top: solidBox[1], width: solidBox[2], height: solidBox[3] + foot };
+      buf = await straighten(await sharp(buf).extract(crop).toBuffer());
+      solidBox = [0, 0, solidBox[2], solidBox[3]];
+    }
+    if (spec.base) foot += Math.round(spec.base * ART);
     const m = await sharp(buf).metadata();
     fs.writeFileSync(path.join(piecesDir, `${name}.png`), buf);
     meta[name] = { ...spec, px: [m.width, m.height], foot, solidBox };

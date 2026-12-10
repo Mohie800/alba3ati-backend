@@ -66,16 +66,16 @@ const GRID = [
   "###########.......................##########~~~~",
   "###########.......................##########~~~~",
   "############......####..########..##########~~~~",
-  "#..........#......####..#########...........~~~~",
-  "#..........#......#........######...........~~~~",
-  "#.................#........######...........~~~~",
-  "#.................#........######...........~~~~",
-  "#..........########........######...........~~~~",
-  "#..........########........######...........~~~~",
-  "#..........########........######...........~~~~",
-  "#..........########........######...........~~~~",
-  "#..........########........######...........~~~~",
-  "#################################...........~~~~",
+  "#..........#......####..########............~~~~",
+  "#..........#......#........#####............~~~~",
+  "#.................#........#####............~~~~",
+  "#.................#........#####............~~~~",
+  "#..........########........#####............~~~~",
+  "#..........########........#####............~~~~",
+  "#..........########........#####............~~~~",
+  "#..........########........#####............~~~~",
+  "#..........########........#####............~~~~",
+  "################################............~~~~",
 ];
 
 // Props in the open rooms (blocks get theirs from blockPieces).
@@ -213,7 +213,7 @@ const ZONES = [
   { name: "المقابر", tx: 11, ty: 61, r: 14 },
   { name: "الفرن", tx: 29, ty: 54, r: 8 },
   { name: "الخلوة", tx: 45, ty: 61, r: 12 },
-  { name: "الجروف", tx: 76, ty: 62, r: 14 },
+  { name: "الجروف", tx: 76, ty: 62, r: 15 },
   { name: "الجروف", tx: 86, ty: 53, r: 4 },
   { name: "الدرب الفوقاني", tx: 12, ty: 21, r: 6 },
   { name: "الدرب الفوقاني", tx: 18, ty: 21, r: 4 },
@@ -515,40 +515,45 @@ function footprint(p) {
 
 // ---- blocks ----
 
-const WALL_LENGTHS = [2, 4, 6, 8];
-const WALL_CAP = 64; // art px kept from each end of a wall when it is cut shorter
+const CUTS = [2, 4, 6]; // wall lengths cut from hosh-wall / hosh-side (both a bit over 6 tiles long)
+const SIDE_FACE = 1.5; // tiles of hosh-side's end face, below the strip
+// Each quarter has its own houses; the mud ones are the old house-small / house-large.
+const quarterOf = (x, y) => (y < 20 ? "-white" : x >= 54 ? "-brick" : "");
+// Landmarks, seen over the walls: the mosque faces the upper road, the water tank stands in a yard.
+const LANDMARKS = [
+  { name: "mosque", cx: 36, foot: 20 },
+  { name: "water-tank", cx: 67, foot: 28, deco: true },
+];
 
-// Shorter walls cut from wall-h / wall-v (wall-h-2 … wall-v-8); writeWallCuts makes their images.
-for (const L of WALL_LENGTHS) {
-  const h = pieces["wall-h"];
-  const v = pieces["wall-v"];
-  const wpx = L * ART;
-  const hpx = L * ART + (v.px[1] - 8 * ART);
-  pieces[`wall-h-${L}`] = { ...h, w: L, px: [wpx, h.px[1]], solidBox: [0, h.solidBox[1], wpx, h.solidBox[3]] };
-  pieces[`wall-v-${L}`] = { ...v, px: [v.px[0], hpx], solidBox: [v.solidBox[0], 0, v.solidBox[2], hpx] };
+// Wall pieces cut to length: hosh-wall-L (along a street) and hosh-side-L / hosh-side-end-L (running
+// away from the camera; only the bottom piece shows the end face). writeWallCuts makes their images.
+{
+  const h = pieces["hosh-wall"];
+  const v = pieces["hosh-side"];
+  const sw = v.solidBox[2];
+  const face = SIDE_FACE * ART;
+  for (const L of CUTS) {
+    pieces[`hosh-wall-${L}`] = { ...h, px: [L * ART, h.px[1]], solidBox: [0, h.solidBox[1], L * ART, h.solidBox[3]] };
+    const end = L * ART + face;
+    pieces[`hosh-side-end-${L}`] = { ...v, px: [sw, end + v.foot], solidBox: [0, 0, sw, end], shape: [rectShape(0.1, face / end, 0.9, 1)] };
+    // The strip's ground line is the end face's height below the image (3/4 view: tops are drawn raised).
+    pieces[`hosh-side-${L}`] = { ...v, px: [sw, L * ART], foot: -face, solidBox: [0, 0, sw, L * ART], shape: [rectShape(0.1, face / (L * ART), 0.9, 1 + face / (L * ART))] };
+  }
+}
+function rectShape(x0, y0, x1, y1) {
+  return [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
 }
 
 async function writeWallCuts() {
-  const join = async (src, w, h, parts) =>
-    sharp({ create: { width: w, height: h, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0 } } })
-      .composite(await Promise.all(parts.map(async ([e, left, top]) => ({ input: await sharp(src).extract(e).toBuffer(), left, top }))))
-      .png()
-      .toFile(path.join(outDir, "art", `${path.basename(src, ".png")}-${w > h ? w / ART : (h - 30) / ART}.png`));
-  const hs = path.join(artDir, "pieces", "wall-h.png");
-  const vs = path.join(artDir, "pieces", "wall-v.png");
-  const [hw, hh] = pieces["wall-h"].px;
-  const [vw, vh] = pieces["wall-v"].px;
-  for (const L of WALL_LENGTHS) {
+  const cut = (src, e, file) => sharp(path.join(artDir, "pieces", src)).extract(e).png().toFile(path.join(outDir, "art", file));
+  const [hw, hh] = pieces["hosh-wall"].px;
+  const [vw, vh] = pieces["hosh-side"].px;
+  for (const L of CUTS) {
     const w = L * ART;
-    await join(hs, w, hh, [
-      [{ left: 0, top: 0, width: w - WALL_CAP, height: hh }, 0, 0],
-      [{ left: hw - WALL_CAP, top: 0, width: WALL_CAP, height: hh }, w - WALL_CAP, 0],
-    ]);
-    const h = pieces[`wall-v-${L}`].px[1];
-    await join(vs, vw, h, [
-      [{ left: 0, top: 0, width: vw, height: WALL_CAP }, 0, 0],
-      [{ left: 0, top: vh - (h - WALL_CAP), width: vw, height: h - WALL_CAP }, 0, WALL_CAP],
-    ]);
+    await cut("hosh-wall.png", { left: Math.round(((hw - w) * L) / 7), top: 0, width: w, height: hh }, `hosh-wall-${L}.png`);
+    const end = pieces[`hosh-side-end-${L}`].px[1];
+    await cut("hosh-side.png", { left: 0, top: vh - end, width: vw, height: end }, `hosh-side-end-${L}.png`);
+    await cut("hosh-side.png", { left: 0, top: Math.round(((vh - pieces["hosh-side"].foot - SIDE_FACE * ART - L * ART) * L) / 7), width: vw, height: L * ART }, `hosh-side-${L}.png`);
   }
 }
 
@@ -559,8 +564,9 @@ function imageRect(name, cx, foot) {
   const y1 = foot + s.foot / ART;
   return { x0, x1: x0 + s.px[0] / ART, y0: y1 - s.px[1] / ART, y1 };
 }
+const solidWidth = (name) => pieces[name].solidBox[2] / ART;
 
-/** Walls round every block of GRID, houses on the faces that look onto a street, roofs and trees inside. */
+/** Walls round every block of GRID, houses and gates on the faces that look onto a street, roofs and trees inside. */
 function blockPieces() {
   const rows = GRID.length;
   const cols = GRID[0].length;
@@ -568,7 +574,7 @@ function blockPieces() {
   const isBlock = (cx, cy) => at(cx, cy) === "#";
   const isOpen = (cx, cy) => at(cx, cy) === ".";
   // A run's end reaches into the block corner it turns at, or under the water.
-  const reach = (c) => (c === "#" ? 0.5 : c === "~" ? 1 : 0);
+  const reach = (c) => (c === "#" ? 0.5 : c === "~" ? 0.4 : 0);
   const runs = (n, face) => {
     const out = [];
     let a = null;
@@ -578,77 +584,116 @@ function blockPieces() {
     }
     return out;
   };
-  const lay = (start, end, put) => {
+  // A piece longer than the stretch left overhangs the covered end: "end" when it runs under a house there.
+  const lay = (start, end, put, covered = "start") => {
     let x = start;
-    for (; end - x >= 8 - 1e-6; x += 8) put(8, x);
+    for (; end - x >= 6 - 1e-6; x += 6) put(6, x);
     if (end - x > 1e-6) {
-      const L = WALL_LENGTHS.find((l) => l >= end - x - 1e-6);
-      put(L, end - L);
+      const L = CUTS.find((l) => l >= end - x - 1e-6);
+      put(L, x > start || covered === "start" ? end - L : start);
     }
   };
-  const walls = [];
-  const houses = [];
-  const taken = [];
   const rand = rng(777);
+  const walls = [];
+  const gates = [];
+  const houses = [];
+  const taken = LANDMARKS.map((m) => imageRect(m.name, m.cx, m.foot));
+  // A stretch of wall along a street, with a gate in it now and then.
+  const wallLine = (x0, x1, foot, gateChance, covered) => {
+    const gate = rand() < 0.5 ? "hosh-gate-blue" : "hosh-gate-teal";
+    const gw = solidWidth(gate);
+    const put = (a, b, covered) => b - a > 0.05 && lay(a, b, (L, x) => walls.push({ name: `hosh-wall-${L}`, cx: x + L / 2, foot }), covered);
+    if (x1 - x0 >= gw + 1 && rand() < gateChance) {
+      const g0 = x0 + 0.5 + rand() * (x1 - x0 - gw - 1);
+      gates.push({ name: gate, cx: g0 + gw / 2, foot });
+      put(x0, g0 + 0.2, covered === "start" ? "start" : "end");
+      put(g0 + gw - 0.2, x1, covered === "end" ? "end" : "start");
+    } else put(x0, x1, covered);
+  };
   for (let cy = 0; cy < rows; cy++)
     for (const dy of [1, -1])
       for (const [a, b] of runs(cols, (cx) => isBlock(cx, cy) && isOpen(cx, cy + dy))) {
         const y = (dy > 0 ? cy + 1 : cy) * CELL;
-        const foot = dy > 0 ? y - 0.02 : y + 0.5; // under the houses on the same line
-        lay(a * CELL - reach(at(a - 1, cy)), (b + 1) * CELL + reach(at(b + 1, cy)), (L, x) => walls.push({ name: `wall-h-${L}`, cx: x + L / 2, foot }));
-        if (dy < 0) continue;
-        // Houses face the street, where the block behind is deep enough for their roofs.
+        const x0 = a * CELL - reach(at(a - 1, cy));
+        const x1 = (b + 1) * CELL + reach(at(b + 1, cy));
+        if (dy < 0) {
+          wallLine(x0, x1, y + 0.5, 0.35);
+          continue;
+        }
+        // Houses face the street where the block behind is deep enough for their roofs; walls and gates between.
         const depth = (cx) => {
           let k = 0;
           while (isBlock(cx, cy - k)) k++;
           return k * CELL;
         };
-        const xEnd = (b + 1) * CELL - 0.5;
-        for (let x = a * CELL + 0.5; x < xEnd; ) {
-          const name = ["house-large", "house-small"].find((n, i) => {
+        const fronts = LANDMARKS.filter((m) => !m.deco && m.foot === y && m.cx > x0 && m.cx < x1).map((m) => {
+          const r = imageRect(m.name, m.cx, y);
+          return [m.cx - solidWidth(m.name) / 2, m.cx + solidWidth(m.name) / 2, r];
+        });
+        // Clear of the side walls (1.3 tiles inside the block) at either end.
+        const side = (c) => (isOpen(c, cy) ? 0.3 : 1.5);
+        const xEnd = (b + 1) * CELL - side(b + 1);
+        for (let x = a * CELL + side(a - 1); x < xEnd; ) {
+          const kind = ["house-large", "house-small"].find((n, i) => {
             if (i === 0 && rand() > 0.45) return false;
             const r = imageRect(n, 0, y);
             const w = r.x1 - r.x0;
-            if (x + w > xEnd) return false;
+            if (x + w > xEnd || fronts.some(([, , m]) => x < m.x1 && x + w > m.x0)) return false;
             for (let cx = Math.floor(x / CELL); cx <= Math.floor((x + w) / CELL); cx++) if (depth(cx) < y - r.y0 + 0.8) return false;
             return true;
           });
-          if (!name) {
+          if (!kind) {
             x += 1;
             continue;
           }
+          const name = kind + quarterOf(x, y);
           const r0 = imageRect(name, 0, y);
-          const p = { name, cx: x - r0.x0, foot: y };
-          houses.push(p);
-          taken.push(imageRect(name, p.cx, y));
-          x += r0.x1 - r0.x0 + 0.3 + rand() * 1.2;
+          const cx = x - r0.x0;
+          houses.push({ name, cx, foot: y });
+          taken.push(imageRect(name, cx, y));
+          fronts.push([cx - solidWidth(name) / 2, cx + solidWidth(name) / 2, imageRect(name, cx, y)]);
+          x += r0.x1 - r0.x0 + 0.3 + rand() * 1.6;
         }
+        // The wall runs on under each front by 0.3 tiles, so the line stays closed.
+        fronts.sort((p, q) => p[0] - q[0]);
+        let from = x0;
+        for (const [f0, f1] of fronts) {
+          if (f0 - from > 0.3) wallLine(from, f0 + 0.3, y - 0.02, 0.5, "end");
+          from = Math.max(from, f1 - 0.3);
+        }
+        if (x1 - from > 0.3) wallLine(from, x1, y - 0.02, 0.5, fronts.length ? "start" : undefined);
       }
   for (let cx = 0; cx < cols; cx++)
     for (const dx of [-1, 1])
       for (const [a, b] of runs(rows, (cy) => isBlock(cx, cy) && isOpen(cx + dx, cy))) {
-        const x = dx < 0 ? cx * CELL + 0.5 : (cx + 1) * CELL - 0.5;
-        lay(a * CELL - reach(at(cx, a - 1)), (b + 1) * CELL + reach(at(cx, b + 1)), (L, y) => walls.push({ name: `wall-v-${L}`, cx: x, foot: y + L }));
+        const x = dx < 0 ? cx * CELL + 0.6 : (cx + 1) * CELL - 0.6;
+        const y0 = a * CELL - reach(at(cx, a - 1));
+        const y1 = (b + 1) * CELL + reach(at(cx, b + 1));
+        const end = [...CUTS].reverse().find((l) => l <= y1 - y0 + 1e-6) ?? CUTS[0];
+        walls.push({ name: `hosh-side-end-${end}`, cx: x, foot: y1 });
+        if (y1 - end - y0 > 0.05) lay(y0, y1 - end + 0.3, (L, y) => walls.push({ name: `hosh-side-${L}`, cx: x, foot: y + L }), "end");
       }
   // Inside: roofs and trees seen over the walls (nobody can reach them, so no collision).
-  const inside = (r, m) => {
-    for (let y = r.y0 - m; y <= r.y1 + m + 1e-6; y += 0.5)
-      for (let x = r.x0 - m; x <= r.x1 + m + 1e-6; x += 0.5) if (!isBlock(Math.floor(x / CELL), Math.floor(y / CELL))) return false;
+  // mx keeps clear of the side walls, my of the walls along the top and bottom.
+  const inside = (r, mx, my) => {
+    for (let y = r.y0 - my; y <= r.y1 + my + 1e-6; y += 0.5)
+      for (let x = r.x0 - mx; x <= r.x1 + mx + 1e-6; x += 0.5) if (!isBlock(Math.floor(x / CELL), Math.floor(y / CELL))) return false;
     return true;
   };
   const free = (r) => taken.every((t) => r.x1 + 0.2 <= t.x0 || t.x1 + 0.2 <= r.x0 || r.y1 - 0.4 <= t.y0 || t.y1 - 0.4 <= r.y0);
   const deco = [];
   for (const [names, tries] of [[["house-large", "house-small", "house-small"], 30000], [["palm", "tree-neem", "tree-neem"], 6000]])
     for (let i = 0; i < tries; i++) {
-      const name = names[Math.floor(rand() * names.length)];
+      const pick = names[Math.floor(rand() * names.length)];
       const cx = +(rand() * cols * CELL).toFixed(1);
       const foot = +(rand() * rows * CELL).toFixed(1);
+      const name = pick.startsWith("house") ? pick + quarterOf(cx, foot) : pick;
       const r = imageRect(name, cx, foot);
-      if (!inside(r, 0.15) || !free(r)) continue;
+      if (!inside(r, 1.35, 0.15) || !free(r)) continue;
       taken.push(r);
       deco.push({ name, cx, foot, deco: true });
     }
-  return [...walls, ...houses, ...deco];
+  return [...walls, ...gates, ...LANDMARKS, ...houses, ...deco];
 }
 
 // ---- Tiled output ----
@@ -798,7 +843,7 @@ async function main() {
   const drumY = H.tileCenter(DRUM.ty);
   shapes.push({ id: nextId++, name: "drum", type: "", x: drumX - 14, y: drumY - 8, width: 28, height: 14, rotation: 0, visible: true });
   const boxes = placed
-    .filter((p) => !pieces[p.name].flat && !p.deco && !p.name.startsWith("wall"))
+    .filter((p) => !pieces[p.name].flat && !p.deco && !p.name.startsWith("hosh"))
     .map((p) => {
       const pts = footprint(p).flat();
       if (!pts.length) return null;
