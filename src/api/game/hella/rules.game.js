@@ -10,7 +10,7 @@ const HELLA_VILLAGER = "10";
 
 const HELLA_MIN_PLAYERS = 6;
 // HELLA_WALK_TIME lengthens the walk phase for local testing only.
-const WALK_TIME = (process.env.NODE_ENV !== "production" && Number(process.env.HELLA_WALK_TIME)) || 180;
+const WALK_TIME = (process.env.NODE_ENV !== "production" && Number(process.env.HELLA_WALK_TIME)) || 240; // 4 min: the 96x72 village takes longer to cross
 const MEETING_TIME = 7;
 const HELLA_DISCUSSION_TIME = 180;
 // Everyone declares a role in discussion: 3 min, plus 30 s for each living player above the minimum.
