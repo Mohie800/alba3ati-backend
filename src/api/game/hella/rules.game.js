@@ -44,13 +44,15 @@ function dealHellaRoles(playerIds, rng = Math.random) {
 
 /** Every player gets a list (Ba3ati too, so the list doesn't give them away); theirs are fake. */
 // The long chore never has a step at one of the player's stations (the Use button would be ambiguous).
-function dealChores(roles, stations, rng = Math.random, longChores = []) {
+// canLong(player) false: an app without the long-chore client, so short chores only.
+function dealChores(roles, stations, rng = Math.random, longChores = [], canLong = () => true) {
   const chores = [];
   const near = (a, b) => H.withinTiles(H.posOf(a), H.posOf(b), 2 * H.CHORE_RANGE_TILES);
   for (const [player, roleId] of Object.entries(roles)) {
     const fake = isBa3atiTeam(roleId);
     const picked = shuffle(stations, rng).slice(0, CHORES_PER_PLAYER);
     for (const s of picked) chores.push({ player, station: s.id, done: false, fake });
+    if (!canLong(player)) continue;
     const options = longChores.filter((c) => !c.steps.some((st) => picked.some((s) => near(st, s))));
     if (options.length) {
       const c = options[Math.floor(rng() * options.length)];

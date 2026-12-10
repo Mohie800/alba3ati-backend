@@ -73,6 +73,15 @@ const startHellaGame = (io, socket, roomId, force = false) =>
     broadcastRoomsUpdate(io);
   });
 
+// Players whose app sends hellaLong in the main socket's auth (single process: all sockets are local).
+function longCapable(io, roomId) {
+  const ids = new Set();
+  for (const s of io.of("/").sockets.values()) {
+    if (s.gameRoomId === roomId && s.playerId && String(s.handshake?.auth?.hellaLong || "") === "1") ids.add(String(s.playerId));
+  }
+  return ids;
+}
+
 /** New game in a room already set to playing (start or rematch): deal roles + chores, first walk. */
 async function dealAndWalk(io, room) {
   const real = room.players.filter((p) => p.player);
@@ -85,7 +94,8 @@ async function dealAndWalk(io, room) {
   // The pack published now is the one this game is played on, to the end.
   room.hella.packVersion = currentPackVersion();
   const level = levelFor(room.hella.packVersion);
-  room.hella.chores = R.dealChores(roles, level.stations, Math.random, level.longChores);
+  const longOk = longCapable(io, room.roomId);
+  room.hella.chores = R.dealChores(roles, level.stations, Math.random, level.longChores, (p) => longOk.has(String(p)));
   room.hella.bodies = [];
   room.hella.drumUsedBy = [];
   room.hella.shieldUsedBy = [];

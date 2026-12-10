@@ -91,7 +91,7 @@ class Bot {
   constructor(i, userId, deviceId) {
     this.i = i;
     this.userId = userId;
-    this.main = io(URL, { transports: ["websocket"], auth: { deviceId, hella: "1" } });
+    this.main = io(URL, { transports: ["websocket"], auth: { deviceId, hella: "1", hellaLong: "1" } });
     this.h = null;
     this.match = null;
     this.me = null;
@@ -338,7 +338,7 @@ async function playAsGuests(bots, roomId) {
   if (extraFile) {
     const deviceId = `hella-human-${T0}`;
     const userId = await register("مختبر", deviceId);
-    const main = io(URL, { transports: ["websocket"], auth: { deviceId, hella: "1" } });
+    const main = io(URL, { transports: ["websocket"], auth: { deviceId, hella: "1", hellaLong: "1" } });
     await new Promise((r) => main.once("connect", r));
     main.emit("joinRoom", { roomId, player: userId });
     await new Promise((r) => main.once("roomJoined", r));

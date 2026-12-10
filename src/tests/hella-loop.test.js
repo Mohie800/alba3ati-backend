@@ -443,6 +443,15 @@ test("deal: 3 short + 1 long each, fake for Ba3ati; no long chore with a step at
   assert.ok(noMill.some((c) => c.long === "grind"));
 });
 
+test("deal: an app without the long-chore client gets short chores only", () => {
+  const ids = ["a", "b", "c", "d", "e", "f"];
+  const roles = R.dealHellaRoles(ids);
+  const chores = R.dealChores(roles, SL.stations, Math.random, SL.longChores, (p) => p !== "b");
+  assert.equal(chores.filter((c) => c.player === "b" && c.long).length, 0);
+  assert.equal(chores.filter((c) => c.player === "b" && c.station).length, R.CHORES_PER_PLAYER);
+  for (const id of ids.filter((x) => x !== "b")) assert.equal(chores.filter((c) => c.player === id && c.long).length, 1);
+});
+
 test("a chain chore goes step by step, in order, and stays out of the old chores list", () => {
   const { sim, sockets, p } = longMatch({ long: "water" });
   assert.equal(sim.longStart("v", "water", T0).reason, "too_far");
