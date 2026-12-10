@@ -210,3 +210,9 @@ save("kill-ready", level(cut(trim(load("kill-ready__107589")), 0, 1.0, 250), -22
 save("shield-on", level(cut(trim(load("shield-on__844398")), 0, 1.6, 600), -20))
 save("shield-block", level(cut(trim(load("shield-block__326868")), 0, 1.0, 400), -19))
 save("heartbeat", level(load("heartbeat__699948"), -22), True)
+
+# Lamps, and the الخلوة / المشرع mini-games
+save("lamp-on", level(cut(trim(load("lamp-on__dl")), 0, 1.1, 400), -21))
+save("tablet-place", level(fade(trim(load("tablet-place__dl")), 2, 60), -22))
+# Plays every half turn of the rope: kept short so the creaks don't pile up.
+save("rope-creak", level(cut(trim(load("rope-creak__dl")), 0, 0.7, 250), -24))
