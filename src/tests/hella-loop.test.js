@@ -202,10 +202,47 @@ test("a chore needs the full hold at the station; walking away drops it", () => 
   if (p("v").y === mill.y + 3 * H.TILE) {
     assert.ok(!sim.choreReady("v", "mill", T0 + H.CHORE_HOLD_MS), "walked away");
   }
+  put(p("v"), mill.x, mill.y);
+  sim.choreStart("v", "mill", T0, true);
+  assert.ok(!sim.choreReady("v", "mill", T0 + 500), "a mini-game still has a floor");
+  assert.ok(sim.choreReady("v", "mill", T0 + H.GAME_HOLD_MS), "a finished mini-game counts at once");
+
   sim.markChoreDone("v", "mill");
   assert.equal(sim.choreStart("v", "mill", T0), "done");
   sim.resendMatch("v");
   assert.ok(sockets.v.last("match").chores.find((c) => c.station === "mill").done, "client resynced");
+});
+
+test("a spectator joins a running match as a ghost with no actions, seen only by ghosts", () => {
+  const { sim, sockets, p } = walkingMatch([
+    { id: "k", role: "1" },
+    { id: "v", role: R.HELLA_VILLAGER },
+    { id: "d", role: R.HELLA_VILLAGER, alive: false },
+  ]);
+  const s = fakeSocket();
+  assert.ok(sim.join(s, { userId: "w", name: "w", spectator: true }, T0));
+  const w = p("w");
+  assert.equal(w.alive, false);
+  assert.equal(s.last("match").spectator, true);
+  assert.deepEqual(s.last("match").chores, []);
+
+  put(w, p("v").x, p("v").y);
+  put(p("k"), p("v").x, p("v").y);
+  put(p("d"), p("v").x, p("v").y);
+  sim.tick(T0 + 20000);
+  const seen = (id) => sockets[id].last("snap").p.map((e) => e[0]);
+  assert.ok(!seen("v").includes(w.idx) && !seen("k").includes(w.idx), "the living don't see them");
+  assert.ok(seen("d").includes(w.idx), "ghosts do");
+  assert.ok(s.last("snap").p.some((e) => e[0] === p("v").idx), "they see the living");
+
+  assert.equal(sim.checkKill("k", w.idx, T0 + 20000).reason, "bad_target");
+  assert.ok(!sim.nearDrum("w"));
+
+  // A new match keeps them; leaving removes them.
+  sim.setMatch({ phase: "walk", players: [{ userId: "k", name: "k", roleId: "1", alive: true }], chores: [], progress: { done: 0, total: 0 } }, T0);
+  assert.ok(p("w"));
+  sim.leave(s);
+  assert.equal(p("w"), undefined);
 });
 
 test("nobody moves outside the walk; non-match users can't join a match", () => {

@@ -23,7 +23,7 @@ exports.VOTE_TIME = 30;
 exports.GRACE_PERIOD = 60;
 exports.NIGHT_RESULTS_TIME = 8; // night results screen before discussion
 exports.VOTE_RESULTS_TIME = 5; // vote results screen before the next night
-exports.REMATCH_TIME = 30;
+exports.REMATCH_TIME = 120; // 2 min
 
 // Per-second "tick"/"rematchTick" events for app builds that don't read
 // phaseEndsAt yet. Turn off once those builds are gone.

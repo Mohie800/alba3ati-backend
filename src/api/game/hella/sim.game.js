@@ -51,6 +51,7 @@ class HellaSim {
       inputCount: 0,
       roleId: null,
       alive: true,
+      spectator: false, // a ghost with no role and no actions, never part of the match
       chores: [],
       longs: [], // [{ id, step, readyAt, done }]
       held: {}, // long chore id -> ms already held (hold chores), kept across walks
@@ -66,11 +67,15 @@ class HellaSim {
   }
 
   /** Returns the player, or null if this user isn't part of the running match. */
-  join(socket, { userId, name }, now = Date.now()) {
+  join(socket, { userId, name, spectator = false }, now = Date.now()) {
     let p = this.players.get(userId);
     if (!p) {
-      if (this.match) return null;
+      if (this.match && !spectator) return null;
       p = this.newPlayer(userId, name, now);
+      if (spectator) {
+        p.spectator = true;
+        p.alive = false;
+      }
     }
     const old = p.socket;
     p.socket = socket;
@@ -95,8 +100,8 @@ class HellaSim {
     if (!p) return;
     p.socket = null;
     this.dropChore(p);
-    // Match players keep their spot (they can come back and can still be found); free walkers go.
-    if (!this.match) {
+    // Match players keep their spot (they can come back and can still be found); free walkers and spectators go.
+    if (!this.match || p.spectator) {
       this.players.delete(p.userId);
       this.emitRoster();
     }
@@ -110,7 +115,7 @@ class HellaSim {
     if (info.packVersion !== undefined) this.level = levelFor(info.packVersion);
     const ids = new Set(info.players.map((m) => m.userId));
     for (const [userId, p] of this.players) {
-      if (!ids.has(userId)) {
+      if (!ids.has(userId) && !p.spectator) {
         p.socket?.disconnect(true);
         this.players.delete(userId);
       }
@@ -180,7 +185,7 @@ class HellaSim {
     for (const p of this.players.values()) {
       p.roleId = null;
       p.shieldUsed = false;
-      p.alive = true;
+      p.alive = !p.spectator;
       p.chores = [];
       p.longs = [];
       p.held = {};
@@ -199,6 +204,7 @@ class HellaSim {
       role: roleName(p.roleId),
       shieldUsed: p.roleId === OMDA ? p.shieldUsed : undefined,
       alive: p.alive,
+      spectator: p.spectator || undefined,
       partners: ba3ati
         ? [...this.players.values()].filter((o) => o !== p && isBa3atiTeam(o.roleId)).map((o) => o.idx)
         : [],
@@ -315,7 +321,7 @@ class HellaSim {
   }
 
   /** Ghosts may do chores too, so a death never makes the chore win impossible. Returns null or the refusal reason. */
-  choreStart(userId, stationId, now = Date.now()) {
+  choreStart(userId, stationId, now = Date.now(), game = false) {
     const p = this.players.get(userId);
     const s = H.stationById(this.level, stationId);
     if (!this.walking() || !p || !s) return "not_allowed";
@@ -324,7 +330,7 @@ class HellaSim {
     if (chore.done) return "done";
     if (!H.withinTiles(p, H.posOf(s), H.CHORE_RANGE_TILES)) return "too_far";
     this.dropChore(p, now);
-    p.chore = { station: stationId, at: now };
+    p.chore = { station: stationId, at: now, need: game ? H.GAME_HOLD_MS : H.CHORE_HOLD_MS };
     return null;
   }
 
@@ -338,7 +344,7 @@ class HellaSim {
     const p = this.players.get(userId);
     const s = H.stationById(this.level, stationId);
     if (!this.walking() || !p || !s || !p.chore || p.chore.station !== stationId) return false;
-    if (now - p.chore.at < H.CHORE_HOLD_MS - CHORE_SLACK_MS) return false;
+    if (now - p.chore.at < p.chore.need - CHORE_SLACK_MS) return false;
     return H.withinTiles(p, H.posOf(s), H.CHORE_RANGE_TILES);
   }
 

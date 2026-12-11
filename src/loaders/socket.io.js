@@ -404,11 +404,15 @@ module.exports = (server) => {
         await leaveCurrentRoom(socket);
 
         const roomId = getRandomString();
+        // الحلة by default; a host on an app without it gets classic.
+        const hella = config.hellaEnabled && hellaCapable(socket);
         const room = await Room.create({
           roomId,
           host: hostId,
           players: [{ player: hostId }],
+          mode: hella ? "hella" : "classic",
         });
+        if (hella) require("../api/game/hella/readiness.game").modeSet(roomId);
 
         await withRoomLock(roomId, async () => {
           await room.populate(PLAYER_POPULATE);

@@ -146,7 +146,9 @@ test("a second socket for the same user takes over the player", () => {
 test("tickets are single-use and expire", () => {
   const t0 = 5_000_000;
   const t = issueTicket({ userId: "u", roomId: "r", name: "n" }, t0);
-  assert.deepEqual(consumeTicket(t, t0 + 1), { userId: "u", roomId: "r", name: "n" });
+  assert.deepEqual(consumeTicket(t, t0 + 1), { userId: "u", roomId: "r", name: "n", spectator: false });
+  const ts = issueTicket({ userId: "u", roomId: "r", name: "n", spectator: true }, t0);
+  assert.equal(consumeTicket(ts, t0 + 1).spectator, true);
   assert.equal(consumeTicket(t, t0 + 2), null);
   const t2 = issueTicket({ userId: "u", roomId: "r", name: "n" }, t0);
   assert.equal(consumeTicket(t2, t0 + TICKET_TTL_MS + 1), null);

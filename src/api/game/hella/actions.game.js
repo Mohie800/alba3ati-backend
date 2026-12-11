@@ -125,8 +125,10 @@ function choreStart(_io, sim, who, msg, ack) {
     if (res.reason === "done") sim.resendMatch(who.userId);
     return replyOf(ack)(res);
   }
-  const refused = sim.choreStart(who.userId, msg && msg.station);
-  if (!refused) return replyOf(ack)({ ok: true, holdMs: H.CHORE_HOLD_MS });
+  // game: the client shows a mini-game, which is the work itself (older apps hold the button instead).
+  const game = !!(msg && msg.game === true);
+  const refused = sim.choreStart(who.userId, msg && msg.station, Date.now(), game);
+  if (!refused) return replyOf(ack)({ ok: true, holdMs: game ? H.GAME_HOLD_MS : H.CHORE_HOLD_MS });
   // A missed choreDone reply leaves the client showing a done chore as open: resync it.
   if (refused === "done") sim.resendMatch(who.userId);
   replyOf(ack)({ ok: false, reason: refused });

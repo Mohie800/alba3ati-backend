@@ -57,6 +57,11 @@ function initHella(io) {
     }
 
     socket.on("input", (msg) => sim.input(socket, msg));
+    socket.on("disconnect", () => {
+      sim.leave(socket);
+      dropSimIfEmpty(who.roomId);
+    });
+    if (who.spectator) return;
     const on = (event, fn) =>
       socket.on(event, (msg, ack) => {
         Promise.resolve(fn(io, sim, who, msg, ack)).catch((err) =>
@@ -70,11 +75,6 @@ function initHella(io) {
     on("lamp", actions.lamp);
     on("choreStart", actions.choreStart);
     on("choreDone", actions.choreDone);
-
-    socket.on("disconnect", () => {
-      sim.leave(socket);
-      dropSimIfEmpty(who.roomId);
-    });
   });
 }
 
@@ -127,8 +127,8 @@ function registerMainHandlers(io, socket) {
   socket.on("hellaTicket", async (_arg, ack) => {
     if (typeof ack !== "function") return;
     if (!config.hellaEnabled) return ack({ ok: false, reason: "disabled" });
-    if (!socket.gameRoomId || !socket.playerId || socket.isSpectator) {
-      logOnce(socket, "ticket", `[hellaTicket] refused not_seated user=${socket.playerId || "-"} spectator=${!!socket.isSpectator}`);
+    if (!socket.gameRoomId || !socket.playerId) {
+      logOnce(socket, "ticket", `[hellaTicket] refused not_seated user=${socket.playerId || "-"}`);
       return ack({ ok: false, reason: "not_seated" });
     }
     try {
@@ -137,6 +137,8 @@ function registerMainHandlers(io, socket) {
         userId: socket.playerId,
         roomId: socket.gameRoomId,
         name: user?.name || "",
+        // Spectators walk the village as ghosts with no actions.
+        ...(socket.isSpectator && { spectator: true }),
       });
       ack({ ok: true, ticket, roomId: socket.gameRoomId, userId: socket.playerId });
     } catch (err) {

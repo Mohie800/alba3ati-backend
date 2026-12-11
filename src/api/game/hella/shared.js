@@ -26,9 +26,10 @@ const KILL_RANGE_TILES = 1.5;
 const REPORT_RANGE_TILES = 2;
 const CHORE_RANGE_TILES = 1.5;
 const DRUM_RANGE_TILES = 2;
-const KILL_COOLDOWN_MS = 15000;
+const KILL_COOLDOWN_MS = 20000;
 const KILL_GRACE_MS = 15000; // no kills in the first seconds of a walk phase
 const CHORE_HOLD_MS = 6000;
+const GAME_HOLD_MS = 1200; // a chore done as a mini-game: the server's floor, under the fastest game
 const STEP_HOLD_MS = 2500; // one step of a long chore
 // Long chores, one per player; their steps are "step" places on the map. carry / chain: the steps
 // in order. timed: start at the step, come back after waitMs to finish. hold: stay holdMs in all;
@@ -564,6 +565,7 @@ module.exports = {
   KILL_COOLDOWN_MS,
   KILL_GRACE_MS,
   CHORE_HOLD_MS,
+  GAME_HOLD_MS,
   STEP_HOLD_MS,
   LONG_CHORES,
   LIGHT_RADIUS_TILES,
