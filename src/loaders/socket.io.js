@@ -388,7 +388,8 @@ module.exports = (server) => {
     });
 
     // Handle room creation
-    socket.on("createRoom", async (host) => {
+    // opts.mode comes from apps that pick the mode on the home screen; old apps send only the host.
+    socket.on("createRoom", async (host, opts) => {
       try {
         if (!host) return;
         const hostId = String(host);
@@ -404,13 +405,15 @@ module.exports = (server) => {
         await leaveCurrentRoom(socket);
 
         const roomId = getRandomString();
-        // الحلة by default; a host on an app without it gets classic.
-        const hella = config.hellaEnabled && hellaCapable(socket);
+        const asked = opts && ["classic", "hella"].includes(opts.mode) ? opts.mode : null;
+        // الحلة unless classic was asked for; a host on an app without it gets classic.
+        const hella = asked !== "classic" && config.hellaEnabled && hellaCapable(socket);
         const room = await Room.create({
           roomId,
           host: hostId,
           players: [{ player: hostId }],
           mode: hella ? "hella" : "classic",
+          modeLocked: !!asked,
         });
         if (hella) require("../api/game/hella/readiness.game").modeSet(roomId);
 

@@ -35,6 +35,8 @@ const RoomSchema = new mongoose.Schema(
     deadChat: { type: Boolean, default: false },
     gamePhase: { type: String, default: "lobby" },
     mode: { type: String, enum: ["classic", "hella"], default: "classic" },
+    // Set when the host picked the mode before creating the room; hellaSetMode then refuses.
+    modeLocked: { type: Boolean, default: false },
     // الحلة match state. Positions are never stored (in memory in the sim).
     hella: {
       // Private: who has which chore (Ba3ati get fake ones) and where bodies lie.

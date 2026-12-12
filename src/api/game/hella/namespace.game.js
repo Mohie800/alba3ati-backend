@@ -158,6 +158,7 @@ function registerMainHandlers(io, socket) {
       if (!room || room.status !== "waiting" || room.host !== socket.playerId) {
         return reply({ ok: false, reason: "not_allowed" });
       }
+      if (room.modeLocked) return reply({ ok: false, reason: "locked" });
       if (mode === "hella") {
         // Single-process server: the main namespace's sockets are all local.
         for (const s of io.of("/").sockets.values()) {
