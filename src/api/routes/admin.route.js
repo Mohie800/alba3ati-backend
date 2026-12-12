@@ -64,6 +64,7 @@ router.delete("/bans/:deviceId", adminAuth, banController.unbanDevice);
 // App Settings
 router.get("/app-settings", adminAuth, appSettingsController.getSettings);
 router.put("/app-settings", adminAuth, appSettingsController.updateSettings);
+router.get("/auth-stats", adminAuth, appSettingsController.getAuthStats);
 
 // Notifications
 router.post(

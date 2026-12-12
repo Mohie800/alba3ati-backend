@@ -10,6 +10,8 @@ const appSettingsSchema = new mongoose.Schema(
     maintenanceMode: { type: Boolean, default: false },
     // When true, every role is free in online games (per-role `locked` kept underneath).
     onlineRolesFree: { type: Boolean, default: true },
+    // Player login tokens: off (not checked), soft (checked when sent), enforce (required).
+    authMode: { type: String, enum: ["off", "soft", "enforce"], default: "off" },
     maintenanceMessage: {
       type: String,
       default: "اللعبة تحت الصيانة حالياً، يرجى المحاولة لاحقاً",

@@ -1,5 +1,7 @@
 const express = require("express");
+const rateLimit = require("express-rate-limit");
 const router = express.Router();
+const { requireUser } = require("../middleware/userAuth");
 const authController = require("../controllers/auth.controller");
 const notificationController = require("../controllers/notification.controller");
 
@@ -7,14 +9,25 @@ const notificationController = require("../controllers/notification.controller")
 router.post("/register", authController.register);
 
 // PUT /api/auth/update-name
-router.put("/update-name", authController.updateName);
-router.put("/update-character", authController.updateCharacter);
+router.put("/update-name", requireUser(), authController.updateName);
+router.put("/update-character", requireUser(), authController.updateCharacter);
 
 // GET /api/auth/check-ban?deviceId=xxx
 router.get("/check-ban", authController.checkBan);
 
 // DELETE /api/auth/delete-account
-router.delete("/delete-account", authController.deleteAccount);
+router.delete("/delete-account", requireUser(), authController.deleteAccount);
+
+// POST /api/auth/session: a token for an account made before tokens existed
+const sessionLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  max: 20,
+  // Per account, not per IP: many players share a carrier IP.
+  keyGenerator: (req) => (req.body?.userId ? String(req.body.userId) : rateLimit.ipKeyGenerator(req.ip)),
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+router.post("/session", sessionLimiter, authController.session);
 
 // POST /api/auth/google-register
 router.post("/google-register", authController.googleRegister);
@@ -23,9 +36,9 @@ router.post("/google-register", authController.googleRegister);
 router.post("/google-login", authController.googleLogin);
 
 // POST /api/auth/link-google
-router.post("/link-google", authController.linkGoogle);
+router.post("/link-google", requireUser(), authController.linkGoogle);
 
 // POST /api/auth/push-token
-router.post("/push-token", notificationController.savePushToken);
+router.post("/push-token", requireUser(), notificationController.savePushToken);
 
 module.exports = router;

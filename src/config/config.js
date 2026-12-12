@@ -31,6 +31,12 @@ module.exports = {
     },
   },
   jwtSecret: process.env.JWT_SECRET,
+  // Player login tokens. Without its own env var it is derived from JWT_SECRET, so admin tokens never verify as player ones.
+  userJwtSecret:
+    process.env.USER_JWT_SECRET ||
+    (process.env.JWT_SECRET
+      ? require("crypto").createHmac("sha256", process.env.JWT_SECRET).update("alba3ati-user-token").digest("hex")
+      : undefined),
   livekitApiKey: process.env.LIVEKIT_API_KEY,
   livekitApiSecret: process.env.LIVEKIT_API_SECRET,
   // HTTP(S) URL of the LiveKit server, used by the server SDK's

@@ -45,6 +45,7 @@ const {
   publicRoom,
   leaveSpectator,
 } = require("../api/controllers/room.controller");
+const { socketAuth, socketPlayerId, actorOf } = require("../api/middleware/userAuth");
 const {
   MAX_SPECTATORS,
   MAX_ROOM_PLAYERS,
@@ -124,6 +125,9 @@ module.exports = (server) => {
       next(); // fail open on DB error to avoid locking out all users
     }
   });
+
+  // Player login token: sets socket.authUserId (see userAuth.js for the off/soft/enforce modes).
+  io.use(socketAuth);
 
   function getRandomString(length = 7) {
     return Math.random()
@@ -391,8 +395,8 @@ module.exports = (server) => {
     // opts.mode comes from apps that pick the mode on the home screen; old apps send only the host.
     socket.on("createRoom", async (host, opts) => {
       try {
-        if (!host) return;
-        const hostId = String(host);
+        const hostId = socketPlayerId(socket, host);
+        if (!hostId) return;
         // Check maintenance mode
         const appSettings = await AppSettings.getSettings();
         if (isMaintenanceActive(appSettings, hostId)) {
@@ -436,7 +440,8 @@ module.exports = (server) => {
     registerMainHandlers(io, socket);
 
     socket.on("joinRoom", async (payload) => {
-      const { roomId, player } = payload || {};
+      const { roomId } = payload || {};
+      const player = socketPlayerId(socket, payload && payload.player);
       if (!roomId || !player) {
         socket.emit("joinError", { message: "Failed to join room" });
         return;
@@ -457,11 +462,11 @@ module.exports = (server) => {
     // Spectate an in-progress room (read-only join)
     socket.on("spectateRoom", async ({ roomId, userId } = {}) => {
       try {
+        userId = socketPlayerId(socket, userId);
         if (!roomId || !userId) {
           socket.emit("spectateError", { code: "INVALID_REQUEST" });
           return;
         }
-        userId = String(userId);
 
         const appSettings = await AppSettings.getSettings();
         if (isMaintenanceActive(appSettings, userId)) {
@@ -545,8 +550,9 @@ module.exports = (server) => {
     });
 
     // Quick play matchmaking
-    socket.on("quickPlay", async (playerId) => {
+    socket.on("quickPlay", async (claimed) => {
       try {
+        const playerId = socketPlayerId(socket, claimed);
         if (!playerId) return;
         const appSettings = await AppSettings.getSettings();
         if (isMaintenanceActive(appSettings, playerId)) {
@@ -636,7 +642,7 @@ module.exports = (server) => {
       // Prefer the trusted server-side socket.playerId; fall back to the
       // client-supplied userId so a fresh socket sitting on the home screen
       // (no room joined yet) still registers presence and counts as online.
-      const playerId = socket.playerId || (clientUserId ? String(clientUserId) : null);
+      const playerId = socket.playerId || socketPlayerId(socket, clientUserId);
       if (playerId && !socket.playerId) {
         socket.playerId = playerId;
       }
@@ -693,6 +699,16 @@ module.exports = (server) => {
         // reconcile instead of hanging until its timeout fires.
         if (socket.isSpectator) {
           if (typeof ack === "function") ack({ ok: false, reason: "spectator" });
+          return;
+        }
+        // Actions name their player and room; they must be this socket's.
+        const actor = actorOf(socket);
+        const a = arg && typeof arg === "object" ? arg : {};
+        if (
+          (actor && a.playerId != null && String(a.playerId) !== actor) ||
+          (socket.gameRoomId && a.roomId != null && String(a.roomId) !== socket.gameRoomId)
+        ) {
+          if (typeof ack === "function") ack({ ok: false, reason: "not_you" });
           return;
         }
         if (!consumeActionToken(socket.id)) {

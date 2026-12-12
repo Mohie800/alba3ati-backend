@@ -7,6 +7,8 @@ const userSchema = new mongoose.Schema({
   authProvider: { type: String, enum: ["guest", "google"], default: "guest" },
   profilePicture: { type: String, default: null },
   deviceId: { type: String, default: null },
+  // Bumped to sign the player out everywhere; login tokens carry it as `v`.
+  tokenVersion: { type: Number, default: 0 },
   frame: { type: String, default: null }, // Avatar frame ID (e.g. "wreath", "wings1")
   nameColor: { type: String, default: null }, // itemId of equipped name color (e.g. "crimson")
   // itemId of the equipped shop profile picture. Distinct from `profilePicture`

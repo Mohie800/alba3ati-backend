@@ -4,8 +4,9 @@ const config = require("../../config/config");
 const Room = require("../models/room.model");
 
 const router = express.Router();
+const { requireUser } = require("../middleware/userAuth");
 
-router.get("/token", async (req, res) => {
+router.get("/token", requireUser(), async (req, res) => {
   const { roomId, userId, userName, mode } = req.query;
 
   if (!roomId || !userId || !userName) {

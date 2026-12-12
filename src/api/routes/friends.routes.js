@@ -1,5 +1,6 @@
 const express = require("express");
 const router = express.Router();
+const { requireUser } = require("../middleware/userAuth");
 const rateLimit = require("express-rate-limit");
 const mongoose = require("mongoose");
 
@@ -23,7 +24,7 @@ const {
 const requestLimiter = rateLimit({
   windowMs: 60 * 60 * 1000,
   max: 50,
-  keyGenerator: (req) => req.body?.userId || req.ip,
+  keyGenerator: (req) => req.body?.userId || rateLimit.ipKeyGenerator(req.ip),
   message: { error: "تجاوزت الحد المسموح به من طلبات الصداقة. حاول لاحقاً." },
   standardHeaders: true,
   legacyHeaders: false,
@@ -37,7 +38,7 @@ function handleError(res, err) {
 const isValidId = (id) => mongoose.isValidObjectId(id);
 
 // POST /api/friends/request
-router.post("/request", requestLimiter, async (req, res) => {
+router.post("/request", requireUser(), requestLimiter, async (req, res) => {
   try {
     const { userId, targetUserId } = req.body;
     if (!userId || !targetUserId) {
@@ -54,7 +55,7 @@ router.post("/request", requestLimiter, async (req, res) => {
 });
 
 // POST /api/friends/accept
-router.post("/accept", async (req, res) => {
+router.post("/accept", requireUser(), async (req, res) => {
   try {
     const { userId, requesterId } = req.body;
     if (!userId || !requesterId) {
@@ -71,7 +72,7 @@ router.post("/accept", async (req, res) => {
 });
 
 // POST /api/friends/decline
-router.post("/decline", async (req, res) => {
+router.post("/decline", requireUser(), async (req, res) => {
   try {
     const { userId, requesterId } = req.body;
     if (!userId || !requesterId) {
@@ -88,7 +89,7 @@ router.post("/decline", async (req, res) => {
 });
 
 // POST /api/friends/cancel
-router.post("/cancel", async (req, res) => {
+router.post("/cancel", requireUser(), async (req, res) => {
   try {
     const { userId, targetUserId } = req.body;
     if (!userId || !targetUserId) {
@@ -105,7 +106,7 @@ router.post("/cancel", async (req, res) => {
 });
 
 // POST /api/friends/remove
-router.post("/remove", async (req, res) => {
+router.post("/remove", requireUser(), async (req, res) => {
   try {
     const { userId, friendId } = req.body;
     if (!userId || !friendId) {
@@ -122,7 +123,7 @@ router.post("/remove", async (req, res) => {
 });
 
 // POST /api/friends/block
-router.post("/block", async (req, res) => {
+router.post("/block", requireUser(), async (req, res) => {
   try {
     const { userId, targetUserId } = req.body;
     if (!userId || !targetUserId) {
@@ -139,7 +140,7 @@ router.post("/block", async (req, res) => {
 });
 
 // POST /api/friends/unblock
-router.post("/unblock", async (req, res) => {
+router.post("/unblock", requireUser(), async (req, res) => {
   try {
     const { userId, targetUserId } = req.body;
     if (!userId || !targetUserId) {
@@ -156,7 +157,7 @@ router.post("/unblock", async (req, res) => {
 });
 
 // GET /api/friends/blocks/:userId?page=1&limit=20
-router.get("/blocks/:userId", async (req, res) => {
+router.get("/blocks/:userId", requireUser(), async (req, res) => {
   try {
     const { userId } = req.params;
     if (!isValidId(userId)) {
@@ -172,7 +173,7 @@ router.get("/blocks/:userId", async (req, res) => {
 });
 
 // GET /api/friends/list/:userId?page=1&limit=20
-router.get("/list/:userId", async (req, res) => {
+router.get("/list/:userId", requireUser(), async (req, res) => {
   try {
     const { userId } = req.params;
     if (!isValidId(userId)) {
@@ -188,7 +189,7 @@ router.get("/list/:userId", async (req, res) => {
 });
 
 // GET /api/friends/requests/:userId?page=1&limit=20
-router.get("/requests/:userId", async (req, res) => {
+router.get("/requests/:userId", requireUser(), async (req, res) => {
   try {
     const { userId } = req.params;
     if (!isValidId(userId)) {
@@ -204,7 +205,7 @@ router.get("/requests/:userId", async (req, res) => {
 });
 
 // GET /api/friends/sent/:userId?page=1&limit=20
-router.get("/sent/:userId", async (req, res) => {
+router.get("/sent/:userId", requireUser(), async (req, res) => {
   try {
     const { userId } = req.params;
     if (!isValidId(userId)) {
@@ -220,7 +221,7 @@ router.get("/sent/:userId", async (req, res) => {
 });
 
 // POST /api/friends/batch-status
-router.post("/batch-status", async (req, res) => {
+router.post("/batch-status", requireUser(), async (req, res) => {
   try {
     const { userId, targetUserIds } = req.body;
     if (!userId || !Array.isArray(targetUserIds)) {
@@ -239,7 +240,7 @@ router.post("/batch-status", async (req, res) => {
 });
 
 // GET /api/friends/search/:userId?q=term&page=1&limit=15
-router.get("/search/:userId", async (req, res) => {
+router.get("/search/:userId", requireUser(), async (req, res) => {
   try {
     const { userId } = req.params;
     if (!isValidId(userId)) {

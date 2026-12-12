@@ -1,3 +1,4 @@
+const { actorOf } = require("../middleware/userAuth");
 const Room = require("../models/room.model");
 const { claculateResult } = require("./calculate.game");
 const { withRoomLock } = require("./roomLock");
@@ -16,6 +17,8 @@ exports.startGame = async (io, socket, { roomId, force }) => {
     if (room.mode === "hella") {
       return require("./hella/phases.game").startHellaGame(io, socket, roomId, force === true);
     }
+    const actor = actorOf(socket);
+    if (actor && String(room.host) !== actor) return;
     if (
       room.players.length <= 4 &&
       room.host.toString() !== "69c9ab1a6631e3885a13ed49"

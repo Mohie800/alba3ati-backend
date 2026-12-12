@@ -10,6 +10,7 @@ const {
   linkReferral,
   ensureReferralCode,
 } = require("../services/referral.service");
+const { signUserToken, forgetUser } = require("../services/userToken.service");
 
 const normalizeDeviceId = (id) => (id ? id.trim().toLowerCase() : null);
 
@@ -79,6 +80,7 @@ exports.register = async (req, res) => {
           name: user.name,
           createdAt: user.createdAt,
         },
+        token: signUserToken(user),
         referral,
       },
     });
@@ -178,6 +180,7 @@ exports.deleteAccount = async (req, res) => {
       User.findByIdAndDelete(userId),
     ]);
 
+    forgetUser(userId);
     res.json({
       success: true,
       message: "Account and all associated data deleted",
@@ -344,6 +347,7 @@ exports.googleRegister = async (req, res) => {
           authProvider: user.authProvider,
           createdAt: user.createdAt,
         },
+        token: signUserToken(user),
         // App shows the optional code step only when a code could still be accepted
         canEnterReferral: deviceIsNew,
       },
@@ -454,6 +458,7 @@ exports.googleLogin = async (req, res) => {
           authProvider: user.authProvider,
           createdAt: user.createdAt,
         },
+        token: signUserToken(user),
       },
     });
   } catch (error) {
@@ -529,5 +534,41 @@ exports.linkGoogle = async (req, res) => {
       });
     }
     res.status(500).json({ success: false, error: "حدث خطأ، حاول مرة أخرى" });
+  }
+};
+
+// A token for a player who logged in before tokens existed: proven by the device the account was made on.
+exports.session = async (req, res) => {
+  try {
+    const { userId, deviceId } = req.body;
+    if (!userId || !require("mongoose").isValidObjectId(userId)) {
+      return res.status(400).json({ success: false, code: "BAD_REQUEST", error: "userId is required" });
+    }
+    const user = await User.findById(userId).select("deviceId authProvider tokenVersion");
+    if (!user) {
+      return res.status(404).json({ success: false, code: "NOT_FOUND", error: "User not found" });
+    }
+    const stored = normalizeDeviceId(user.deviceId);
+    // No device on record: guests make a new account, Google users sign in again.
+    if (!stored) {
+      return res.status(409).json({ success: false, code: "NO_DEVICE", authProvider: user.authProvider });
+    }
+    const device = normalizeDeviceId(deviceId);
+    if (stored !== device) {
+      return res.status(403).json({ success: false, code: "DEVICE_MISMATCH", authProvider: user.authProvider });
+    }
+    const banned = await BannedDevice.findOne({ deviceId: device });
+    if (banned && !(banned.expiresAt && banned.expiresAt < new Date())) {
+      return res.status(403).json({
+        success: false,
+        code: "DEVICE_BANNED",
+        reason: banned.reason,
+        expiresAt: banned.expiresAt,
+      });
+    }
+    res.json({ success: true, data: { token: signUserToken(user) } });
+  } catch (error) {
+    console.error("Session error:", error);
+    res.status(500).json({ success: false, error: "Server error" });
   }
 };

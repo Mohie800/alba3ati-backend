@@ -1,3 +1,4 @@
+const { actorOf } = require("../middleware/userAuth");
 const Room = require("../models/room.model");
 const {
   startGracePeriod,
@@ -175,8 +176,10 @@ const publicRoom = (io, socket, { roomId, isPublic } = {}) => {
   if (!roomId) return;
   return withRoomLock(roomId, async () => {
     try {
+      // Only the host may change it (when the server knows who this socket is).
+      const actor = actorOf(socket);
       const room = await Room.findOneAndUpdate(
-        { roomId },
+        actor ? { roomId, host: actor } : { roomId },
         { isPublic: !isPublic },
         { new: true },
       ).populate(PLAYER_POPULATE);

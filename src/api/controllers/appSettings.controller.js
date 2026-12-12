@@ -52,6 +52,12 @@ exports.getSettings = async (req, res) => {
   }
 };
 
+// Admin: how many requests and sockets carry a login token since the server started.
+exports.getAuthStats = (req, res) => {
+  const { stats } = require("../middleware/userAuth");
+  return res.json({ data: stats });
+};
+
 // Admin: update settings
 exports.updateSettings = async (req, res) => {
   try {
@@ -69,6 +75,7 @@ exports.updateSettings = async (req, res) => {
       referral,
       weeklyLeaderboard,
       publicRoomPush,
+      authMode,
     } = req.body;
     const settings = await AppSettings.getSettings();
 
@@ -84,6 +91,7 @@ exports.updateSettings = async (req, res) => {
       settings.maintenanceMessage = maintenanceMessage;
     if (typeof onlineRolesFree === "boolean")
       settings.onlineRolesFree = onlineRolesFree;
+    if (["off", "soft", "enforce"].includes(authMode)) settings.authMode = authMode;
     if (coinRewards && typeof coinRewards === "object") {
       if (typeof coinRewards.gameComplete === "number")
         settings.coinRewards.gameComplete = coinRewards.gameComplete;
