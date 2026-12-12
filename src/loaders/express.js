@@ -25,6 +25,8 @@ module.exports = (app) => {
         if (match) return match[1];
         return req.ip;
       },
+      // AdMob's reward callbacks all come from Google's few IPs; their signature guards them instead.
+      skip: (req) => req.path === "/coins/admob-ssv",
       standardHeaders: true,
       legacyHeaders: false,
     }),

@@ -21,6 +21,8 @@ const appSettingsSchema = new mongoose.Schema(
       gameWin: { type: Number, default: 20 },
       adReward: { type: Number, default: 15 },
       maxAdsPerDay: { type: Number, default: 5 },
+      // client: the app's claim pays (today). ssv: only Google's signed callback pays.
+      adRewardSource: { type: String, enum: ["client", "ssv"], default: "client" },
     },
     referral: {
       enabled: { type: Boolean, default: true },

@@ -65,6 +65,7 @@ router.delete("/bans/:deviceId", adminAuth, banController.unbanDevice);
 router.get("/app-settings", adminAuth, appSettingsController.getSettings);
 router.put("/app-settings", adminAuth, appSettingsController.updateSettings);
 router.get("/auth-stats", adminAuth, appSettingsController.getAuthStats);
+router.get("/ad-ssv-stats", adminAuth, require("../controllers/coins.controller").adSsvStats);
 
 // Notifications
 router.post(

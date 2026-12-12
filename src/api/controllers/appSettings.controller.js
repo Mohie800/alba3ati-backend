@@ -101,6 +101,8 @@ exports.updateSettings = async (req, res) => {
         settings.coinRewards.adReward = coinRewards.adReward;
       if (typeof coinRewards.maxAdsPerDay === "number")
         settings.coinRewards.maxAdsPerDay = coinRewards.maxAdsPerDay;
+      if (["client", "ssv"].includes(coinRewards.adRewardSource))
+        settings.coinRewards.adRewardSource = coinRewards.adRewardSource;
     }
     if (referral && typeof referral === "object") {
       if (typeof referral.enabled === "boolean")
