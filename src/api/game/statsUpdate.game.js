@@ -51,9 +51,9 @@ async function updatePlayerStats(room, gameResult) {
         inc["stats.gamesDraw"] = 1;
       }
 
-      // Coin rewards: skip players who left mid-game. الحلة pays no coins for now.
+      // Coin rewards, same in both modes: skip players who left mid-game.
       let earned = 0;
-      if (!p.leftMidGame && room.mode !== "hella") {
+      if (!p.leftMidGame) {
         earned = outcome === "win" ? gameWinCoins : gameCompleteCoins;
         inc.coins = earned;
       }
