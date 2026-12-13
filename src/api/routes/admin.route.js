@@ -177,6 +177,12 @@ router.post(
   shopAdminController.adjustPlayerCoins,
 );
 
+// Store draws (admin)
+const drawsAdminController = require("../controllers/draws.admin.controller");
+router.get("/players/:id/draws", adminAuth, drawsAdminController.getPlayerDraws);
+router.post("/players/:id/draw-cards", adminAuth, drawsAdminController.grantCards);
+router.get("/draw-stats", adminAuth, drawsAdminController.getDrawStats);
+
 // Player Name History (admin)
 router.get(
   "/players/:id/name-history",
