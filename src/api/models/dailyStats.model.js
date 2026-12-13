@@ -17,6 +17,13 @@ const dailyStatsSchema = new mongoose.Schema({
   // { "00".."23": { online, inGame } } — per-hour peaks in STATS_TZ
   hourly: { type: mongoose.Schema.Types.Mixed, default: {} },
   rematchGames: { type: Number, default: 0 }, // finished games that were a room's 2nd+ game
+  // Per mode, recorded from 2026-12-14: finished games, the sum of their players, and who played.
+  modes: {
+    hella: { games: { type: Number, default: 0 }, players: { type: Number, default: 0 } },
+    classic: { games: { type: Number, default: 0 }, players: { type: Number, default: 0 } },
+  },
+  hellaUsers: [{ type: mongoose.Schema.Types.ObjectId, ref: "User" }],
+  classicUsers: [{ type: mongoose.Schema.Types.ObjectId, ref: "User" }],
   gameResults: {
     ba3atiWins: { type: Number, default: 0 },   // result "1"
     villagerWins: { type: Number, default: 0 },  // result "2"

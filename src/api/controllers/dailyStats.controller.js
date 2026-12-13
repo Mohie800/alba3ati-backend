@@ -27,10 +27,12 @@ exports.getDailyStats = async (req, res) => {
     const startStr = dayFmt.format(startDate);
     const match = { date: { $gte: startStr } };
 
-    const [stats, uniqueAppUsers, uniquePlayers] = await Promise.all([
+    const [stats, uniqueAppUsers, uniquePlayers, uniqueHella, uniqueClassic] = await Promise.all([
       DailyStats.find(match).sort({ date: 1 }).lean(),
       uniqueCount("appUsers", match),
       uniqueCount("activeUsers", match),
+      uniqueCount("hellaUsers", match),
+      uniqueCount("classicUsers", match),
     ]);
 
     // Transform: replace user arrays with counts
@@ -50,6 +52,10 @@ exports.getDailyStats = async (req, res) => {
         s.gamesPlayed > 0
           ? Math.round((s.totalPlayersInGames / s.gamesPlayed) * 10) / 10
           : 0,
+      hellaGames: s.modes?.hella?.games || 0,
+      classicGames: s.modes?.classic?.games || 0,
+      hellaPlayers: s.hellaUsers ? s.hellaUsers.length : 0,
+      classicPlayers: s.classicUsers ? s.classicUsers.length : 0,
       peakConcurrent: s.peakConcurrent,
       peakOnlineUsers: s.peakOnlineUsers || 0,
       peakInGame: s.peakInGame || 0,
@@ -89,6 +95,17 @@ exports.getDailyStats = async (req, res) => {
       : 0;
     totals.uniqueAppUsers = uniqueAppUsers;
     totals.uniquePlayers = uniquePlayers;
+    // Mode split; days before mode tracking have no mode data and are left out.
+    const modeSum = (m) =>
+      stats.reduce((a, s) => ({ games: a.games + (s.modes?.[m]?.games || 0), players: a.players + (s.modes?.[m]?.players || 0) }), { games: 0, players: 0 });
+    const tracked = stats.find((s) => (s.modes?.hella?.games || 0) + (s.modes?.classic?.games || 0) > 0);
+    totals.modes = {
+      since: tracked ? tracked.date : null,
+      hella: { ...modeSum("hella"), unique: uniqueHella },
+      classic: { ...modeSum("classic"), unique: uniqueClassic },
+    };
+    const firstApp = stats.find((s) => s.appUsers && s.appUsers.length);
+    totals.appTrackedSince = firstApp ? firstApp.date : null;
     totals.rematchShare = totals.gamesPlayed
       ? Math.round((totals.rematchGames / totals.gamesPlayed) * 100)
       : 0;

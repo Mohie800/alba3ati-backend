@@ -102,6 +102,7 @@ router.delete("/ads/:id", adminAuth, adController.deleteAd);
 
 // Daily Stats / Analytics
 router.get("/daily-stats", adminAuth, dailyStatsController.getDailyStats);
+router.get("/analytics/growth", adminAuth, require("../controllers/analytics.controller").getGrowth);
 router.get("/coin-stats", adminAuth, statsController.getCoinStats);
 router.get(
   "/coin-transactions",

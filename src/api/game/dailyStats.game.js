@@ -53,11 +53,15 @@ async function recordGameEnd(room, gameResult) {
       inc.privateGames = 1;
     }
 
+    const mode = room.mode === "hella" ? "hella" : "classic";
+    inc[`modes.${mode}.games`] = 1;
+    inc[`modes.${mode}.players`] = playerIds.length;
+
     await DailyStats.findOneAndUpdate(
       { date },
       {
         $inc: inc,
-        $addToSet: { activeUsers: { $each: playerIds } },
+        $addToSet: { activeUsers: { $each: playerIds }, [`${mode}Users`]: { $each: playerIds } },
       },
       { upsert: true }
     );
