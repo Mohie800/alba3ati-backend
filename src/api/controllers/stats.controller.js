@@ -15,7 +15,7 @@ exports.getDashboardStats = async (req, res) => {
     const [
       totalPlayers,
       playersToday,
-      totalGames,
+      totalGamesResult,
       activeGames,
       activeRooms,
       activeConnectionsResult,
@@ -24,7 +24,8 @@ exports.getDashboardStats = async (req, res) => {
     ] = await Promise.all([
       User.countDocuments(),
       User.countDocuments({ createdAt: { $gte: today } }),
-      Room.countDocuments({ status: { $ne: "waiting" } }),
+      // Finished games, each rematch counted as its own game.
+      Room.aggregate([{ $group: { _id: null, n: { $sum: { $ifNull: ["$gamesCompleted", 0] } } } }]),
       Room.countDocuments({ status: "playing" }),
       Room.countDocuments({ status: "waiting" }),
       Room.aggregate([
@@ -35,6 +36,7 @@ exports.getDashboardStats = async (req, res) => {
       Report.countDocuments({ status: "pending" }),
     ]);
 
+    const totalGames = totalGamesResult[0]?.n || 0;
     const activeConnections =
       activeConnectionsResult.length > 0 ? activeConnectionsResult[0].total : 0;
 
