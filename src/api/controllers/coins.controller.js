@@ -15,6 +15,7 @@ exports.getBalance = async (req, res) => {
 
     const settings = await AppSettings.getSettings();
     const maxAdsPerDay = settings.coinRewards?.maxAdsPerDay || 5;
+    const adReward = settings.coinRewards?.adReward || 15;
 
     const today = new Date().toISOString().slice(0, 10);
     const counter = await AdRewardCounter.findOne({
@@ -25,7 +26,7 @@ exports.getBalance = async (req, res) => {
 
     res.json({
       success: true,
-      data: { coins: user.coins, adsWatchedToday, maxAdsPerDay },
+      data: { coins: user.coins, adsWatchedToday, maxAdsPerDay, adReward },
     });
   } catch (err) {
     res.status(500).json({ success: false, message: "Server error" });
@@ -154,7 +155,8 @@ exports.claimAdReward = async (req, res) => {
 // Rejected callbacks since the server started (forged or broken); recorded ones are counted from the DB.
 const ssvStats = { since: new Date(), rejected: 0 };
 
-// GET callback from AdMob after a rewarded ad. 200 = recorded (Google stops retrying); other codes are retried.
+// GET callback from AdMob after a rewarded ad. Only a valid signature pays, so anything else still gets 200:
+// AdMob's "Verify URL" test call must pass. 5xx only for our own failures, which Google retries.
 exports.admobSsv = async (req, res) => {
   const rawQuery = (req.originalUrl.split("?")[1] || "");
   let params;
@@ -163,12 +165,12 @@ exports.admobSsv = async (req, res) => {
   } catch (err) {
     if (err.code === "KEYS_UNAVAILABLE") return res.status(503).end();
     ssvStats.rejected++;
-    console.warn("[admob-ssv] rejected:", err.code || err.message);
-    return res.status(400).end();
+    console.warn("[admob-ssv] not verified:", err.code || err.message);
+    return res.status(200).end();
   }
 
   const transactionId = params.transaction_id;
-  if (!transactionId) return res.status(400).end();
+  if (!transactionId) return res.status(200).end();
   const userId = mongoose.isValidObjectId(params.user_id) ? params.user_id : null;
 
   try {
