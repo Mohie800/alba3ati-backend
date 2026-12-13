@@ -16,6 +16,11 @@ const appSettingsSchema = new mongoose.Schema(
       type: String,
       default: "اللعبة تحت الصيانة حالياً، يرجى المحاولة لاحقاً",
     },
+    // Store draws. enabled: the draw endpoints work; directBuy: the old buy-with-coins shop still sells.
+    draws: {
+      enabled: { type: Boolean, default: false },
+      directBuy: { type: Boolean, default: true },
+    },
     coinRewards: {
       gameComplete: { type: Number, default: 10 },
       gameWin: { type: Number, default: 20 },

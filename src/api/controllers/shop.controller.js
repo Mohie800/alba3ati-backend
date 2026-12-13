@@ -1,6 +1,7 @@
 const ShopItem = require("../models/shopItem.model");
 const User = require("../models/user.model");
 const CoinTransaction = require("../models/coinTransaction.model");
+const AppSettings = require("../models/appSettings.model");
 
 exports.getItems = async (req, res) => {
   try {
@@ -47,6 +48,11 @@ exports.purchase = async (req, res) => {
       return res
         .status(400)
         .json({ success: false, message: "userId and itemId required" });
+    }
+
+    // Closed once draws replace the coin shop (AppSettings.draws.directBuy).
+    if ((await AppSettings.getSettings()).draws?.directBuy === false) {
+      return res.status(410).json({ success: false, error: "direct_buy_closed" });
     }
 
     const item = await ShopItem.findOne({ itemId, isActive: true });

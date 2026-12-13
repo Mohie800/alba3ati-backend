@@ -71,6 +71,7 @@ exports.updateSettings = async (req, res) => {
       maintenanceMessage,
       onlineRolesFree,
       coinRewards,
+      draws,
       communityLinks,
       referral,
       weeklyLeaderboard,
@@ -92,6 +93,10 @@ exports.updateSettings = async (req, res) => {
     if (typeof onlineRolesFree === "boolean")
       settings.onlineRolesFree = onlineRolesFree;
     if (["off", "soft", "enforce"].includes(authMode)) settings.authMode = authMode;
+    if (draws && typeof draws === "object") {
+      if (typeof draws.enabled === "boolean") settings.draws.enabled = draws.enabled;
+      if (typeof draws.directBuy === "boolean") settings.draws.directBuy = draws.directBuy;
+    }
     if (coinRewards && typeof coinRewards === "object") {
       if (typeof coinRewards.gameComplete === "number")
         settings.coinRewards.gameComplete = coinRewards.gameComplete;
