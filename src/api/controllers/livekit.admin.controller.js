@@ -34,6 +34,18 @@ function toMillis(seconds) {
 // game-room state from Mongo (host, status, phase). Participant mic state is
 // derived from published audio tracks — note this reflects "mic on / muted",
 // not real-time speaking, which the listener page tracks live over the socket.
+// The game roster from Mongo: who is in the game, their role and alive/dead status.
+const rosterOf = (game) =>
+  game && game.players
+    ? game.players.map((p) => ({
+        userId: p.player && p.player._id ? p.player._id.toString() : null,
+        name: (p.player && p.player.name) || "Unknown",
+        roleId: p.roleId || null,
+        status: p.status,
+        kills: p.kills || 0,
+      }))
+    : [];
+
 exports.getActiveRooms = async (req, res) => {
   if (!config.livekitApiKey || !config.livekitApiSecret) {
     return res
@@ -64,7 +76,7 @@ exports.getActiveRooms = async (req, res) => {
     // not just the voice participants.
     const roomIds = lkRooms.map((r) => r.name.slice(ROOM_PREFIX.length));
     const gameRooms = await Room.find({ roomId: { $in: roomIds } })
-      .select("roomId host status gamePhase players")
+      .select("roomId host status gamePhase mode players")
       .populate("players.player", "name")
       .lean();
     const gameById = {};
@@ -94,22 +106,15 @@ exports.getActiveRooms = async (req, res) => {
       // The game roster from Mongo — the authoritative list of who is in the
       // game with their role and alive/dead status (includes players who have
       // already left voice, e.g. after being killed).
-      const players =
-        game && game.players
-          ? game.players.map((p) => ({
-              userId: p.player && p.player._id ? p.player._id.toString() : null,
-              name: (p.player && p.player.name) || "Unknown",
-              roleId: p.roleId || null,
-              status: p.status,
-              kills: p.kills || 0,
-            }))
-          : [];
+      const players = rosterOf(game);
 
       return {
         roomId,
         livekitRoom: room.name,
         createdAt: toMillis(room.creationTime),
         numParticipants: people.length,
+        voiceLive: true,
+        mode: game ? game.mode || "classic" : null,
         status: game ? game.status : null,
         gamePhase: game ? game.gamePhase : null,
         host: game ? game.host : null,
@@ -119,8 +124,31 @@ exports.getActiveRooms = async (req, res) => {
       };
     });
 
-    // Busiest rooms first.
-    rooms.sort((a, b) => b.numParticipants - a.numParticipants);
+    // Games in progress with nobody in voice right now (الحلة walks and meetings have no voice).
+    const silent = await Room.find({ status: "playing", roomId: { $nin: roomIds } })
+      .select("roomId host status gamePhase mode players createdAt")
+      .populate("players.player", "name")
+      .lean();
+    for (const g of silent) {
+      const players = rosterOf(g);
+      rooms.push({
+        roomId: g.roomId,
+        livekitRoom: null,
+        createdAt: g.createdAt ? new Date(g.createdAt).getTime() : null,
+        numParticipants: 0,
+        voiceLive: false,
+        mode: g.mode || "classic",
+        status: g.status,
+        gamePhase: g.gamePhase,
+        host: g.host,
+        playerCount: players.length,
+        participants: [],
+        players,
+      });
+    }
+
+    // Live voice first, busiest first.
+    rooms.sort((a, b) => Number(b.voiceLive) - Number(a.voiceLive) || b.numParticipants - a.numParticipants);
 
     res.json({ success: true, data: { rooms, count: rooms.length } });
   } catch (err) {
