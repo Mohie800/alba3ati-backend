@@ -82,6 +82,7 @@ function coerceItemBody(body) {
   // Normalise string ("true"/"false") and boolean; leave undefined untouched so
   // partial updates don't accidentally toggle the item off.
   if (out.isActive !== undefined) out.isActive = out.isActive === true || out.isActive === "true";
+  if (out.drawBanner !== undefined) out.drawBanner = ["standard", "beginner"].includes(out.drawBanner) ? out.drawBanner : null;
   if (typeof out.frameData === "string") {
     try {
       out.frameData = JSON.parse(out.frameData);
@@ -94,7 +95,7 @@ function coerceItemBody(body) {
 
 exports.createShopItem = async (req, res) => {
   try {
-    const { itemId, type, name, price, isActive, sortOrder, rarity, frameType, frameData } =
+    const { itemId, type, name, price, isActive, sortOrder, rarity, frameType, frameData, drawBanner } =
       coerceItemBody(req.body);
 
     if (!itemId || !name || price == null || Number.isNaN(price)) {
@@ -114,6 +115,7 @@ exports.createShopItem = async (req, res) => {
         isActive,
         sortOrder,
         rarity,
+        drawBanner,
         imageUrl,
       });
       return res.json({ success: true, data: { item } });
@@ -123,7 +125,7 @@ exports.createShopItem = async (req, res) => {
     if (validationErr) {
       return res.status(400).json({ success: false, message: validationErr });
     }
-    const item = await ShopItem.create({ itemId, type, name, price, isActive, sortOrder, rarity, frameType, frameData });
+    const item = await ShopItem.create({ itemId, type, name, price, isActive, sortOrder, rarity, frameType, frameData, drawBanner });
     res.json({ success: true, data: { item } });
   } catch (err) {
     if (err.code === 11000) {
@@ -141,7 +143,7 @@ exports.updateShopItem = async (req, res) => {
       return res.status(404).json({ success: false, message: "Item not found" });
     }
 
-    const { type, name, price, isActive, sortOrder, rarity, frameType, frameData } =
+    const { type, name, price, isActive, sortOrder, rarity, frameType, frameData, drawBanner } =
       coerceItemBody(req.body);
     const effectiveType = type || existing.type;
 
@@ -152,6 +154,7 @@ exports.updateShopItem = async (req, res) => {
       if (isActive !== undefined) update.isActive = isActive;
       if (sortOrder !== undefined && !Number.isNaN(sortOrder)) update.sortOrder = sortOrder;
       if (rarity !== undefined) update.rarity = rarity;
+      if (drawBanner !== undefined) update.drawBanner = drawBanner;
       if (req.file) {
         // Process+write the new image first; only delete the old one once that
         // succeeds, so a sharp/disk failure can't orphan the DB record.
@@ -172,7 +175,7 @@ exports.updateShopItem = async (req, res) => {
     }
     const item = await ShopItem.findByIdAndUpdate(
       req.params.id,
-      { type, name, price, isActive, sortOrder, rarity, frameType, frameData },
+      { type, name, price, isActive, sortOrder, rarity, frameType, frameData, drawBanner },
       { new: true, runValidators: true },
     );
     res.json({ success: true, data: { item } });

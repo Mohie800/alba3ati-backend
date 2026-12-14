@@ -11,12 +11,13 @@ const DRAW_FIELDS = "coins draws itemStars ownedFrames ownedNameColors ownedProf
 
 let poolCache = null;
 let poolAt = 0;
-async function pools() {
+async function pools(banner) {
   if (!poolCache || Date.now() - poolAt > 60 * 1000) {
-    poolCache = E.poolsFrom(await ShopItem.find({ isActive: true }).select("itemId type rarity isActive").lean());
+    const items = await ShopItem.find({ isActive: true }).select("itemId type rarity isActive drawBanner").lean();
+    poolCache = Object.fromEntries(Object.keys(E.BANNERS).map((k) => [k, E.poolsFrom(items, k)]));
     poolAt = Date.now();
   }
-  return poolCache;
+  return poolCache[banner];
 }
 
 const monthKey = (d = new Date()) => d.toISOString().slice(0, 7);
@@ -30,9 +31,10 @@ function drawsOf(user) {
     scrap: d.scrap || 0,
     pity: { standard: d.pity?.standard || 0, beginner: d.pity?.beginner || 0 },
     rarePity: { standard: d.rarePity?.standard || 0, beginner: d.rarePity?.beginner || 0 },
-    beginnerLeft: d.beginnerLeft ?? E.BANNERS.beginner.limit,
+    beginnerDone: d.beginnerDone ?? 20 - (d.beginnerLeft ?? 20),
+    firstCoinUsed: !!d.firstCoinUsed,
     featuredGiven: !!d.featuredGiven,
-    giftClaimed: !!d.giftClaimed,
+    giftClaimed: !!d.starterGiftClaimed,
     shopBought: d.shopMonth === monthKey() ? d.shopBought || 0 : 0,
     seq: d.seq || 0,
   };
@@ -40,42 +42,54 @@ function drawsOf(user) {
 
 const starsOf = (user) => (user.itemStars instanceof Map ? Object.fromEntries(user.itemStars) : user.itemStars || {});
 
-function stateOf(user, enabled) {
+// A banner's closing time, if it has one; a closed banner is left out of the state.
+const endsAtOf = (b, ds) => (b.key === "beginner" && ds?.starterEndsAt ? new Date(ds.starterEndsAt) : null);
+const isOpen = (b, ds) => {
+  const end = endsAtOf(b, ds);
+  return !end || end > new Date();
+};
+
+function stateOf(user, ds) {
   const d = drawsOf(user);
   return {
-    enabled,
+    enabled: !!ds?.enabled,
     coins: user.coins || 0,
     cards: d.cards,
     scrap: d.scrap,
-    giftAvailable: !d.giftClaimed,
+    giftAvailable: !d.giftClaimed && isOpen(E.BANNERS[E.WELCOME_CARD], ds),
     welcomeCards: E.WELCOME_CARDS,
-    banners: Object.values(E.BANNERS).map((b) => ({
-      key: b.key,
-      card: b.card,
-      soft: b.soft,
-      hard: b.hard,
-      tenCost: b.tenCost,
-      coinPrice: E.COIN_PRICE,
-      limit: b.limit,
-      left: b.limit ? d.beginnerLeft : null,
-      pity: d.pity[b.key],
-      rarePity: d.rarePity[b.key],
-      averageToLegendary: Math.round(E.expectedDraws(b)),
-    })),
+    welcomeCard: E.WELCOME_CARD,
+    banners: Object.values(E.BANNERS)
+      .filter((b) => isOpen(b, ds))
+      .map((b) => ({
+        key: b.key,
+        card: b.card,
+        soft: b.soft,
+        hard: b.hard,
+        tenCost: b.tenCost,
+        coinPrice: b.coinPrice ?? E.COIN_PRICE,
+        firstCoinPrice: b.firstCoinPrice != null && !d.firstCoinUsed ? b.firstCoinPrice : null,
+        endsAt: endsAtOf(b, ds),
+        limit: b.limit,
+        left: null,
+        pity: d.pity[b.key],
+        rarePity: d.rarePity[b.key],
+        averageToLegendary: Math.round(E.expectedDraws(b)),
+      })),
     odds: { legendary: E.RATES.legendary, rare: E.RATES.rare, common: 1 - E.RATES.legendary - E.RATES.rare, rareEvery: E.RARE_EVERY },
     scrapShop: { price: E.SCRAP_SHOP.price, perMonth: E.SCRAP_SHOP.perMonth, bought: d.shopBought, resetsAt: nextMonth() },
     itemStars: starsOf(user),
   };
 }
 
-const drawsEnabled = async () => !!(await AppSettings.getSettings()).draws?.enabled;
+const drawSettings = async () => (await AppSettings.getSettings()).draws || {};
 const fail = (res, status, error, extra = {}) => res.status(status).json({ success: false, error, ...extra });
 
 exports.getState = async (req, res) => {
   try {
     const user = await User.findById(req.params.userId).select(DRAW_FIELDS).lean();
     if (!user) return fail(res, 404, "not_found");
-    res.json({ success: true, data: stateOf(user, await drawsEnabled()) });
+    res.json({ success: true, data: stateOf(user, await drawSettings()) });
   } catch (err) {
     console.error("[draws] state:", err);
     fail(res, 500, "server_error");
@@ -88,17 +102,20 @@ exports.draw = async (req, res) => {
     const { userId, banner, count, pay } = req.body;
     const b = E.BANNERS[banner];
     if (!b || ![1, 10].includes(count) || !["cards", "coins"].includes(pay)) return fail(res, 400, "bad_request");
-    if (!(await drawsEnabled())) return fail(res, 403, "draws_closed");
+    const ds = await drawSettings();
+    if (!ds.enabled) return fail(res, 403, "draws_closed");
+    if (!isOpen(b, ds)) return fail(res, 400, "banner_ended");
     const cost = E.costOf(b, count);
-    const price = cost * E.COIN_PRICE;
-    const poolsNow = await pools();
+    const poolsNow = await pools(b.key);
 
     // Optimistic: compute from the current state, save only if no other draw got in between.
     for (let attempt = 0; attempt < 3; attempt++) {
       const user = await User.findById(userId).select(DRAW_FIELDS).lean();
       if (!user) return fail(res, 404, "not_found");
       const d = drawsOf(user);
-      if (b.limit && d.beginnerLeft < count) return fail(res, 400, "banner_used_up", { left: d.beginnerLeft });
+      const firstUsed = b.key === "beginner" ? d.firstCoinUsed : true;
+      const price = E.coinPriceOf(b, count, firstUsed);
+      const firstPrice = pay === "coins" && !firstUsed && count === 1 && b.firstCoinPrice != null;
       if (pay === "cards" && d.cards[b.card] < cost) return fail(res, 400, "not_enough_cards", { have: d.cards[b.card], need: cost });
       if (pay === "coins" && (user.coins || 0) < price) return fail(res, 400, "not_enough_coins", { have: user.coins || 0, need: price });
 
@@ -108,7 +125,7 @@ exports.draw = async (req, res) => {
         banner: b.key,
         count,
         pools: poolsNow,
-        state: { pity: d.pity[b.key], rarePity: d.rarePity[b.key], beginnerLeft: d.beginnerLeft, featuredGiven: d.featuredGiven, owned, stars },
+        state: { pity: d.pity[b.key], rarePity: d.rarePity[b.key], done: b.key === "beginner" ? d.beginnerDone : 0, featuredGiven: d.featuredGiven, owned, stars },
         rng,
       });
 
@@ -124,9 +141,13 @@ exports.draw = async (req, res) => {
       const set = {
         [`draws.pity.${b.key}`]: state.pity,
         [`draws.rarePity.${b.key}`]: state.rarePity,
-        "draws.beginnerLeft": state.beginnerLeft,
         "draws.featuredGiven": state.featuredGiven,
       };
+      if (b.key === "beginner") set["draws.beginnerDone"] = state.done;
+      if (firstPrice) {
+        filter["draws.firstCoinUsed"] = { $ne: true };
+        set["draws.firstCoinUsed"] = true;
+      }
       for (const r of results) if (r.star) set[`itemStars.${r.itemId}`] = r.star;
       const addToSet = {};
       for (const r of results) {
@@ -143,13 +164,13 @@ exports.draw = async (req, res) => {
       if (!updated) continue; // another draw or a spend got in first: read again
 
       if (pay === "coins") {
-        await CoinTransaction.create({ user: userId, amount: -price, balance: updated.coins, type: "draw", meta: { banner: b.key, count } });
+        await CoinTransaction.create({ user: userId, amount: -price, balance: updated.coins, type: "draw", meta: { banner: b.key, count, ...(firstPrice ? { first: true } : {}) } });
       }
       await DrawRecord.insertMany(
         results.map((r) => ({ user: userId, banner: b.key, itemId: r.itemId, rarity: r.rarity, newItem: r.isNew, star: r.star, scrap: r.scrap })),
       );
       console.info(`[draws] user=${userId} banner=${b.key} n=${count} pay=${pay} got=${results.map((r) => r.rarity[0]).join("")}`);
-      return res.json({ success: true, data: { results, state: stateOf(updated, true) } });
+      return res.json({ success: true, data: { results, state: stateOf(updated, ds) } });
     }
     fail(res, 409, "busy");
   } catch (err) {
@@ -161,17 +182,19 @@ exports.draw = async (req, res) => {
 // POST { userId }: the one-time welcome cards.
 exports.claimGift = async (req, res) => {
   try {
-    if (!(await drawsEnabled())) return fail(res, 403, "draws_closed");
+    const ds = await drawSettings();
+    if (!ds.enabled) return fail(res, 403, "draws_closed");
+    if (!isOpen(E.BANNERS[E.WELCOME_CARD], ds)) return fail(res, 400, "banner_ended");
     const updated = await User.findOneAndUpdate(
-      { _id: req.body.userId, "draws.giftClaimed": { $ne: true } },
-      { $set: { "draws.giftClaimed": true }, $inc: { "draws.cards.standard": E.WELCOME_CARDS } },
+      { _id: req.body.userId, "draws.starterGiftClaimed": { $ne: true } },
+      { $set: { "draws.starterGiftClaimed": true }, $inc: { [`draws.cards.${E.WELCOME_CARD}`]: E.WELCOME_CARDS } },
       { new: true, projection: DRAW_FIELDS },
     ).lean();
     if (!updated) {
       const exists = await User.exists({ _id: req.body.userId });
       return fail(res, exists ? 400 : 404, exists ? "already_claimed" : "not_found");
     }
-    res.json({ success: true, data: { cards: E.WELCOME_CARDS, state: stateOf(updated, true) } });
+    res.json({ success: true, data: { cards: E.WELCOME_CARDS, state: stateOf(updated, ds) } });
   } catch (err) {
     console.error("[draws] gift:", err);
     fail(res, 500, "server_error");
@@ -181,7 +204,8 @@ exports.claimGift = async (req, res) => {
 // POST { userId }: دكان الخرد, one permanent card for خردة, a few a month.
 exports.buyScrapCard = async (req, res) => {
   try {
-    if (!(await drawsEnabled())) return fail(res, 403, "draws_closed");
+    const ds = await drawSettings();
+    if (!ds.enabled) return fail(res, 403, "draws_closed");
     const { userId } = req.body;
     const { price, perMonth } = E.SCRAP_SHOP;
     const month = monthKey();
@@ -206,7 +230,7 @@ exports.buyScrapCard = async (req, res) => {
       if (d.shopBought >= perMonth) return fail(res, 400, "monthly_limit", { resetsAt: nextMonth() });
       return fail(res, 400, "not_enough_scrap", { have: d.scrap, need: price });
     }
-    res.json({ success: true, data: { state: stateOf(updated, true) } });
+    res.json({ success: true, data: { state: stateOf(updated, ds) } });
   } catch (err) {
     console.error("[draws] scrap shop:", err);
     fail(res, 500, "server_error");

@@ -96,6 +96,9 @@ exports.updateSettings = async (req, res) => {
     if (draws && typeof draws === "object") {
       if (typeof draws.enabled === "boolean") settings.draws.enabled = draws.enabled;
       if (typeof draws.directBuy === "boolean") settings.draws.directBuy = draws.directBuy;
+      if (draws.starterEndsAt === null) settings.draws.starterEndsAt = null;
+      else if (typeof draws.starterEndsAt === "string" && !isNaN(Date.parse(draws.starterEndsAt)))
+        settings.draws.starterEndsAt = new Date(draws.starterEndsAt);
     }
     if (coinRewards && typeof coinRewards === "object") {
       if (typeof coinRewards.gameComplete === "number")

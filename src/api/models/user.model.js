@@ -35,9 +35,12 @@ const userSchema = new mongoose.Schema({
       standard: { type: Number, default: 0 },
       beginner: { type: Number, default: 0 },
     },
-    beginnerLeft: { type: Number, default: 20 },
+    beginnerLeft: { type: Number, default: 20 }, // old 20-draw starter limit; beginnerDone replaces it
+    beginnerDone: { type: Number }, // starter draws made; unset = 20 - beginnerLeft
+    firstCoinUsed: { type: Boolean, default: false }, // had the starter's first-draw coin price
     featuredGiven: { type: Boolean, default: false },
-    giftClaimed: { type: Boolean, default: false },
+    giftClaimed: { type: Boolean, default: false }, // the first gift (10 permanent cards), retired
+    starterGiftClaimed: { type: Boolean, default: false }, // the starter-pack gift; everyone gets it once
     shopMonth: { type: String, default: null }, // "2026-12": month of the scrap-shop count below
     shopBought: { type: Number, default: 0 },
     seq: { type: Number, default: 0 }, // bumped by every draw; guards against two at once

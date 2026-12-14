@@ -20,6 +20,7 @@ const appSettingsSchema = new mongoose.Schema(
     draws: {
       enabled: { type: Boolean, default: false },
       directBuy: { type: Boolean, default: true },
+      starterEndsAt: { type: Date, default: null }, // باقة البداية closes then; null = open
     },
     coinRewards: {
       gameComplete: { type: Number, default: 10 },

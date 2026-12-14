@@ -12,7 +12,7 @@ const seeded = (seed) => () => {
 
 const mk = (rarity, n, type = "frame") => Array.from({ length: n }, (_, i) => ({ itemId: `${rarity}${i}`, type }));
 const POOLS = { legendary: mk("L", 8), rare: [{ itemId: "gradient_royal", type: "frame" }, ...mk("R", 5)], common: mk("C", 6, "nameColor") };
-const fresh = (extra = {}) => ({ pity: 0, rarePity: 0, beginnerLeft: 20, featuredGiven: false, owned: new Set(), stars: {}, ...extra });
+const fresh = (extra = {}) => ({ pity: 0, rarePity: 0, done: 0, featuredGiven: false, owned: new Set(), stars: {}, ...extra });
 
 function simulate(banner, draws, seed) {
   const rng = seeded(seed);
@@ -63,7 +63,7 @@ test("before soft pity the rates are 2% legendary and about 13% rare", () => {
   assert.ok(Math.abs(R / n - 0.13) < 0.005, `rare ${R / n}`);
 });
 
-test("starter banner: 20 draws give a legendary and the featured rare by the 10th, singles or tens", () => {
+test("starter banner: the first 20 draws give a legendary and the featured rare by the 10th, singles or tens", () => {
   for (let seed = 1; seed <= 300; seed++) {
     const rng = seeded(seed);
     let state = fresh();
@@ -74,7 +74,7 @@ test("starter banner: 20 draws give a legendary and the featured rare by the 10t
       got.push(...out.results);
       state = out.state;
     }
-    assert.strictEqual(state.beginnerLeft, 0);
+    assert.strictEqual(state.done, 20);
     assert.ok(got.some((r) => r.rarity === "legendary"), `seed ${seed}: no legendary in 20`);
     const firstTen = got.slice(0, 10).map((r) => r.itemId);
     assert.ok(firstTen.includes("gradient_royal") || got[9].rarity === "legendary", `seed ${seed}: no featured rare by the 10th`);
@@ -111,4 +111,31 @@ test("pools hold only active profile items, by rarity", () => {
     { itemId: "d", type: "lantern", rarity: "common", isActive: true },
   ]);
   assert.deepStrictEqual(pools, { legendary: [{ itemId: "a", type: "frame" }], rare: [{ itemId: "b", type: "nameColor" }], common: [] });
+});
+
+test("an item pinned to the starter banner drops only there", () => {
+  const items = [
+    { itemId: "old", type: "frame", rarity: "common", isActive: true },
+    { itemId: "night", type: "frame", rarity: "common", isActive: true, drawBanner: "beginner" },
+  ];
+  assert.deepStrictEqual(E.poolsFrom(items, "standard").common.map((x) => x.itemId), ["old"]);
+  assert.deepStrictEqual(E.poolsFrom(items, "beginner").common.map((x) => x.itemId), ["old", "night"]);
+});
+
+test("starter coin prices: first single draw 10, then 60 a draw, 600 for ten; standard stays 100", () => {
+  const b = E.BANNERS.beginner;
+  assert.deepStrictEqual([E.coinPriceOf(b, 1, false), E.coinPriceOf(b, 1, true), E.coinPriceOf(b, 10, false)], [10, 60, 600]);
+  const s = E.BANNERS.standard;
+  assert.deepStrictEqual([E.coinPriceOf(s, 1, false), E.coinPriceOf(s, 10, false)], [100, 1000]);
+  assert.strictEqual(b.limit, null);
+});
+
+test("starter banner keeps going past 20 draws, featured rare still by the 10th counted across calls", () => {
+  const rng = seeded(7);
+  let state = fresh({ done: 25 });
+  const out = E.roll({ banner: "beginner", count: 10, pools: POOLS, state, rng });
+  assert.strictEqual(out.results.length, 10);
+  assert.strictEqual(out.state.done, 35);
+  const nine = E.roll({ banner: "beginner", count: 1, pools: POOLS, state: fresh({ done: 9 }), rng: () => 0.9 });
+  assert.strictEqual(nine.results[0].itemId, "gradient_royal");
 });

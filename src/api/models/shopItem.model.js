@@ -25,6 +25,8 @@ const shopItemSchema = new mongoose.Schema(
     // Used by profilePicture items (and any future image-backed item type).
     imageUrl: { type: String, default: null },
     isActive: { type: Boolean, default: true },
+    // Draw banner this item drops from only; null = every banner.
+    drawBanner: { type: String, enum: [null, "standard", "beginner"], default: null },
     sortOrder: { type: Number, default: 0 },
   },
   { timestamps: true }
