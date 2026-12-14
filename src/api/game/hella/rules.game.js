@@ -1,6 +1,7 @@
 // Pure hella rules on the server (no I/O). Map/geometry rules live in shared.js.
 const { isBa3atiTeam } = require("../engine/rules");
 const H = require("./shared");
+const { HELLA_MAX_PLAYERS } = require("../../../utils/constants");
 
 const BA3ATI = "1";
 const OMDA = "2"; // العمدة: one shield per game
@@ -8,15 +9,16 @@ const JENABU = "8"; // جنابو: sees the Ba3ati's trail after a kill
 // أهل الحلة: plain villager, hella-only (not in constants.ROLES, never sold).
 const HELLA_VILLAGER = "10";
 
-const HELLA_MIN_PLAYERS = 6;
+const HELLA_MIN_PLAYERS = 5;
 // HELLA_WALK_TIME lengthens the walk phase for local testing only.
 const WALK_TIME = (process.env.NODE_ENV !== "production" && Number(process.env.HELLA_WALK_TIME)) || 360; // 6 min: the 96x72 village takes longer to cross
 const MEETING_TIME = 7;
 const HELLA_DISCUSSION_TIME = 180;
-// Everyone declares a role in discussion: 3 min, plus 30 s for each living player above the minimum.
+// Everyone declares a role in discussion: 3 min, plus 30 s for each living player above 6.
+const DISCUSSION_BASE_PLAYERS = 6;
 const DISCUSSION_SEC_PER_PLAYER = 30;
 const discussionTimeFor = (alive) =>
-  HELLA_DISCUSSION_TIME + DISCUSSION_SEC_PER_PLAYER * Math.max(0, alive - HELLA_MIN_PLAYERS);
+  HELLA_DISCUSSION_TIME + DISCUSSION_SEC_PER_PLAYER * Math.max(0, alive - DISCUSSION_BASE_PLAYERS);
 const CHORES_PER_PLAYER = 3; // short chores; plus one long chore when the map has any
 
 const ba3atiCountFor = (n) => (n >= 12 ? 3 : n >= 8 ? 2 : 1);
@@ -87,6 +89,7 @@ module.exports = {
   JENABU,
   HELLA_VILLAGER,
   HELLA_MIN_PLAYERS,
+  HELLA_MAX_PLAYERS,
   WALK_TIME,
   MEETING_TIME,
   HELLA_DISCUSSION_TIME,

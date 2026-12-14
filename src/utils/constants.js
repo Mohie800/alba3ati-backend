@@ -40,6 +40,8 @@ exports.RESTART_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
 // Hard cap on players in any room (custom, quick play, rematch joins).
 exports.MAX_ROOM_PLAYERS = 20;
+exports.HELLA_MAX_PLAYERS = 12;
+exports.maxPlayersFor = (room) => (room && room.mode === "hella" ? exports.HELLA_MAX_PLAYERS : exports.MAX_ROOM_PLAYERS);
 
 // Quick Play
 exports.QUICK_PLAY_MIN_PLAYERS = 8;

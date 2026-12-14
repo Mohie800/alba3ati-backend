@@ -17,7 +17,7 @@ const {
   ROUND_TIME,
   QUICK_PLAY_DISCUSSION_TIME,
   QUICK_PLAY_MIN_PLAYERS,
-  MAX_ROOM_PLAYERS,
+  maxPlayersFor,
   REMATCH_TIME,
 } = require("../../utils/constants");
 
@@ -130,7 +130,7 @@ const joinRematch = lockedByRoom(async (io, socket, { roomId }) => {
     if (hasPlayer(room, userId)) return;
 
     // Capacity guard — mirrors the joinRoom cap (socket.io.js).
-    if (room.players.length >= MAX_ROOM_PLAYERS) {
+    if (room.players.length >= maxPlayersFor(room)) {
       socket.emit("rematchError", { message: "الغرفة ممتلئة" });
       return;
     }

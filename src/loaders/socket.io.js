@@ -48,7 +48,7 @@ const {
 const { socketAuth, socketPlayerId, actorOf } = require("../api/middleware/userAuth");
 const {
   MAX_SPECTATORS,
-  MAX_ROOM_PLAYERS,
+  maxPlayersFor,
   MAINTENANCE_BYPASS_USER_IDS,
 } = require("../utils/constants");
 const {
@@ -332,7 +332,8 @@ module.exports = (server) => {
       return;
     }
 
-    if (room.players.length >= MAX_ROOM_PLAYERS) {
+    const cap = maxPlayersFor(room);
+    if (room.players.length >= cap) {
       socket.emit("joinError", { message: "Room is full" });
       return;
     }
@@ -343,8 +344,9 @@ module.exports = (server) => {
       {
         _id: room._id,
         status: "waiting",
+        mode: room.mode === "hella" ? "hella" : { $ne: "hella" }, // cap depends on mode
         "players.player": { $ne: playerId },
-        [`players.${MAX_ROOM_PLAYERS - 1}`]: { $exists: false },
+        [`players.${cap - 1}`]: { $exists: false },
       },
       { $push: { players: { player: playerId } } },
       { new: true },
