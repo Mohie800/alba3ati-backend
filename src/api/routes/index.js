@@ -17,5 +17,6 @@ router.use("/shop", require("./shop.route"));
 router.use("/draws", require("./draws.route"));
 router.use("/roles", require("./roles.route"));
 router.use("/referrals", require("./referral.route"));
+router.use("/client-log", require("./clientLog.route"));
 
 module.exports = router;

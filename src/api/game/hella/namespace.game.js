@@ -10,6 +10,8 @@ const phases = require("./phases.game");
 const { currentPackVersion } = require("./level.game");
 const readiness = require("./readiness.game");
 const actions = require("./actions.game");
+const { HELLA_MAX_PLAYERS } = require("../../../utils/constants");
+const { saveClientLog } = require("../../controllers/clientLog.controller");
 
 const NSP = "/hella";
 
@@ -87,9 +89,10 @@ const LOG_EVERY_MS = 20000;
 function logOnce(socket, kind, line) {
   const now = Date.now();
   socket.hellaLogAt = socket.hellaLogAt || {};
-  if (now - (socket.hellaLogAt[kind] || 0) < LOG_EVERY_MS) return;
+  if (now - (socket.hellaLogAt[kind] || 0) < LOG_EVERY_MS) return false;
   socket.hellaLogAt[kind] = now;
   console.warn(line);
+  return true;
 }
 
 /** Main-namespace handlers: /hella tickets, pack readiness, and the host picking the mode. */
@@ -108,8 +111,25 @@ function registerMainHandlers(io, socket) {
       net: clip(a.net, 12),
       pack: clip(a.pack, 12),
       ticket: clip(a.ticket, 16),
+      diag: clip(a.diag, 220),
     };
-    logOnce(socket, `stuck:${info.step}`, `[hella] stuck ${JSON.stringify(info)}`);
+    if (!logOnce(socket, `stuck:${info.step}`, `[hella] stuck ${JSON.stringify(info)}`)) return;
+    // Timing reports ("ready", "first_beat") stay in the log only; real stalls go to the admin's client errors.
+    if (["ready", "first_beat"].includes(info.step)) return;
+    saveClientLog(
+      {
+        kind: "hella_stuck",
+        key: info.step,
+        message: `hella load stuck: ${info.step}`,
+        roomId: info.room,
+        mode: "hella",
+        app: info.app,
+        update: info.update,
+        data: { n: info.n, load: info.load, net: info.net, pack: info.pack, ticket: info.ticket, diag: info.diag },
+        at: new Date().toISOString(),
+      },
+      info.user,
+    );
   });
 
   // The client finished downloading (and verifying) a content pack.
@@ -160,6 +180,7 @@ function registerMainHandlers(io, socket) {
       }
       if (room.modeLocked) return reply({ ok: false, reason: "locked" });
       if (mode === "hella") {
+        if (room.players.length > HELLA_MAX_PLAYERS) return reply({ ok: false, reason: "too_many" });
         // Single-process server: the main namespace's sockets are all local.
         for (const s of io.of("/").sockets.values()) {
           if (s.gameRoomId === roomId && !s.isSpectator && !hellaCapable(s)) {

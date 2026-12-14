@@ -51,6 +51,8 @@ router.put(
 );
 
 // Reports
+router.get("/client-logs/groups", adminAuth, require("../controllers/clientLog.controller").adminGroups);
+router.get("/client-logs", adminAuth, require("../controllers/clientLog.controller").adminList);
 router.get("/reports", adminAuth, reportController.getReports);
 router.get("/reports/:id", adminAuth, reportController.getReportDetail);
 router.put("/reports/:id/resolve", adminAuth, reportController.resolveReport);
