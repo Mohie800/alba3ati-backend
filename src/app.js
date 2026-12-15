@@ -7,6 +7,7 @@ const socketioLoader = require("./loaders/socket.io");
 const { recoverActiveRooms } = require("./api/game/recovery.game");
 const { waitForIdle } = require("./api/game/roomLock");
 const { startWeeklyPayouts } = require("./api/services/weeklyLeaderboard.service");
+const { startPetPromo } = require("./api/services/petPromo.service");
 
 const startServer = async () => {
   const app = express();
@@ -67,6 +68,7 @@ const startServer = async () => {
   });
 
   startWeeklyPayouts();
+  startPetPromo();
 
   // PM2 stop/restart: let in-flight room updates finish, then exit without
   // running leave logic, so the next start resumes every game.

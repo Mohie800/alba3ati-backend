@@ -1,4 +1,6 @@
 const AppSettings = require("../models/appSettings.model");
+const ShopItem = require("../models/shopItem.model");
+const { activePromo } = require("../services/petPromo.service");
 const { MAINTENANCE_BYPASS_USER_IDS } = require("../../utils/constants");
 
 // Public: called by the mobile app on startup
@@ -19,6 +21,11 @@ exports.checkUpdate = async (req, res) => {
       maintenanceMessage: settings.maintenanceMessage,
       communityLinks,
     };
+    const promo = activePromo(settings);
+    if (promo) {
+      const item = await ShopItem.findOne({ itemId: promo.itemId }).select("-_id name").lean();
+      response.petPromo = { ...promo, name: item?.name || "" };
+    }
 
     if (!settings.forceUpdate || !version) {
       return res.json(response);
@@ -77,6 +84,7 @@ exports.updateSettings = async (req, res) => {
       weeklyLeaderboard,
       publicRoomPush,
       authMode,
+      petPromo,
     } = req.body;
     const settings = await AppSettings.getSettings();
 
@@ -152,6 +160,23 @@ exports.updateSettings = async (req, res) => {
             settings.communityLinks[platform].enabled =
               communityLinks[platform].enabled;
         }
+      }
+    }
+
+    if (petPromo && typeof petPromo === "object") {
+      const date = (v) => (v === null ? null : typeof v === "string" && !isNaN(Date.parse(v)) ? new Date(v) : undefined);
+      const startsAt = date(petPromo.startsAt);
+      const endsAt = date(petPromo.endsAt);
+      if (typeof petPromo.itemId === "string") {
+        const pet = await ShopItem.exists({ itemId: petPromo.itemId, type: "hellaPet" });
+        if (!pet) return res.status(400).json({ error: "petPromo.itemId is not a pet" });
+        settings.petPromo.itemId = petPromo.itemId;
+      }
+      if (startsAt !== undefined) settings.petPromo.startsAt = startsAt;
+      if (endsAt !== undefined) settings.petPromo.endsAt = endsAt;
+      const { startsAt: s0, endsAt: e0 } = settings.petPromo;
+      if (!s0 !== !e0 || (s0 && e0 <= s0)) {
+        return res.status(400).json({ error: "petPromo needs both times, ending after it starts" });
       }
     }
 

@@ -22,6 +22,14 @@ const appSettingsSchema = new mongoose.Schema(
       directBuy: { type: Boolean, default: true },
       starterEndsAt: { type: Date, default: null }, // باقة البداية closes then; null = open
     },
+    // A pet everyone may use from startsAt to endsAt. pushedFor/clearedFor: the startsAt/endsAt already handled.
+    petPromo: {
+      itemId: { type: String, default: "pet_goat" },
+      startsAt: { type: Date, default: null },
+      endsAt: { type: Date, default: null },
+      pushedFor: { type: Date, default: null },
+      clearedFor: { type: Date, default: null },
+    },
     coinRewards: {
       gameComplete: { type: Number, default: 10 },
       gameWin: { type: Number, default: 20 },

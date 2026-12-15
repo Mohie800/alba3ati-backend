@@ -3,6 +3,7 @@ const User = require("../models/user.model");
 const CoinTransaction = require("../models/coinTransaction.model");
 const AppSettings = require("../models/appSettings.model");
 const { HELLA_SLOT, HELLA_TYPES, isHellaType } = require("../services/hellaItems");
+const { activePromo } = require("../services/petPromo.service");
 
 exports.getItems = async (req, res) => {
   try {
@@ -26,11 +27,15 @@ exports.getOwned = async (req, res) => {
         .status(404)
         .json({ success: false, message: "User not found" });
     }
-    // The coin shop never lists الحلة items, so دولابك gets the owned ones' names here.
-    const hellaItems = user.ownedHellaItems?.length
-      ? await ShopItem.find({ itemId: { $in: user.ownedHellaItems } })
-          .select("-_id itemId type name rarity")
-          .lean()
+    // The coin shop never lists الحلة items, so دولابك gets the owned ones' names here,
+    // plus the promo pet while it is lent (promoUntil).
+    const promo = activePromo(await AppSettings.getSettings());
+    const lent = promo && !(user.ownedHellaItems || []).includes(promo.itemId) ? promo.itemId : null;
+    const ids = [...(user.ownedHellaItems || []), ...(lent ? [lent] : [])];
+    const hellaItems = ids.length
+      ? (await ShopItem.find({ itemId: { $in: ids } }).select("-_id itemId type name rarity").lean()).map((i) =>
+          i.itemId === lent ? { ...i, promoUntil: promo.endsAt } : i,
+        )
       : [];
     res.json({
       success: true,
@@ -254,8 +259,9 @@ exports.equipHella = async (req, res) => {
     }
 
     const field = `hellaLoadout.${slot}`;
+    const lent = itemId !== null && activePromo(await AppSettings.getSettings())?.itemId === itemId;
     const user = await User.findOneAndUpdate(
-      itemId === null ? { _id: userId } : { _id: userId, ownedHellaItems: itemId },
+      itemId === null || lent ? { _id: userId } : { _id: userId, ownedHellaItems: itemId },
       { $set: { [field]: itemId } },
       { new: true, projection: "hellaLoadout" },
     ).lean();
