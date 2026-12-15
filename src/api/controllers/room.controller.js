@@ -21,12 +21,14 @@ const {
   getPlayerSockets,
   unseatSocket,
 } = require("../game/roomMembership");
+const { leaveChat } = require("../services/chat.service");
 
 const setActivePlayers = (roomId, count) =>
   Room.updateOne({ roomId }, { $set: { activePlayers: count } });
 
 const leaveSpectator = (io, socket, roomId, userId) => {
   socket.leave(roomId);
+  leaveChat(io, socket, roomId);
   if (!userId) return Promise.resolve();
   return withRoomLock(roomId, async () => {
     try {
@@ -62,6 +64,7 @@ const endRoom = async (io, room, { notify = true } = {}) => {
 // All leave paths for a player, serialized per room.
 const leaveRoom = (io, socket, roomId, playerId, intentional = false) => {
   socket.leave(roomId);
+  leaveChat(io, socket, roomId);
   return withRoomLock(roomId, () =>
     leaveRoomLocked(io, roomId, playerId ? String(playerId) : null, intentional),
   );
