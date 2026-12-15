@@ -6,6 +6,8 @@ const rateLimit = require("express-rate-limit");
 const config = require("../config/config");
 
 module.exports = (app) => {
+  // One proxy (nginx) in front: req.ip is the player's address, not 127.0.0.1 for everyone.
+  app.set("trust proxy", 1);
   app.use(helmet());
   app.use(cors());
   app.use(express.json({ limit: "1mb" }));
@@ -23,7 +25,8 @@ module.exports = (app) => {
         // Match MongoDB ObjectId pattern in path (24 hex chars)
         const match = req.path.match(/\/([a-f0-9]{24})(?:\/|$)/);
         if (match) return match[1];
-        return req.ip;
+        if (typeof req.query?.userId === "string" && req.query.userId) return req.query.userId;
+        return rateLimit.ipKeyGenerator(req.ip);
       },
       // AdMob's reward callbacks all come from Google's few IPs; their signature guards them instead.
       skip: (req) => req.path === "/coins/admob-ssv",
