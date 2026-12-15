@@ -78,7 +78,7 @@ const {
   sampleConcurrency,
 } = require("../api/game/dailyStats.game");
 const { withRoomLock } = require("../api/game/roomLock");
-const { PLAYER_POPULATE, pidOf, findPlayer } = require("../api/game/roomUtils");
+const { PLAYER_POPULATE, findPlayer } = require("../api/game/roomUtils");
 const { broadcastRoomsUpdate } = require("../api/game/roomsList");
 const { maybeNotifyGameForming } = require("../api/services/gameFormingPush.service");
 const { seatSocket, takeOverSeat } = require("../api/game/roomMembership");
@@ -323,11 +323,9 @@ module.exports = (server) => {
       return;
     }
 
-    // Block enforcement: refuse if joiner blocks (or is blocked by) anyone
-    // already in the room. Rejoins skip this so an existing player can
-    // always come back after a block was applied mid-game.
+    // Refused only when the joiner and the host block each other (either way); rejoins skip this.
     const partners = await getBlockPartners(playerId);
-    if (partners.size > 0 && room.players.some((p) => partners.has(pidOf(p)))) {
+    if (partners.has(String(room.host))) {
       socket.emit("joinError", { message: "لا يمكنك الانضمام إلى هذه الغرفة" });
       return;
     }

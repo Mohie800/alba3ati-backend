@@ -91,18 +91,12 @@ const matchmake = async (io, socket, playerId, attempt = 0) => {
         room = null;
       }
 
-      // Block conflict: skip a room containing anyone the joiner has blocked
-      // (or who has blocked the joiner). Falls through to create a new room
-      // and replace the active slot so future joiners match the new room.
-      // The orphaned room keeps its existing players but won't accept new ones.
+      // Block conflict with the host: start a new room and make it the active slot.
       if (room) {
         const partners = await getBlockPartners(playerId);
-        if (partners.size > 0) {
-          const conflict = room.players.some((p) => partners.has(pidOf(p)));
-          if (conflict) {
-            activeQuickPlayRoomId = null;
-            room = null;
-          }
+        if (partners.has(String(room.host))) {
+          activeQuickPlayRoomId = null;
+          room = null;
         }
       }
     }
