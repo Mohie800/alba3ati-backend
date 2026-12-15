@@ -367,6 +367,22 @@ async function getBlockPartners(userId) {
   return partners;
 }
 
+// Who blocked whom between `userId` and `otherId`: "mine" (userId blocked), "theirs", or null. "mine" wins when both.
+async function blockDirection(userId, otherId) {
+  if (!userId || !otherId || String(userId) === String(otherId)) return null;
+  const blocks = await Friendship.find({
+    status: "blocked",
+    $or: [
+      { requester: userId, recipient: otherId },
+      { requester: otherId, recipient: userId },
+    ],
+  })
+    .select("requester")
+    .lean();
+  if (blocks.some((b) => String(b.requester) === String(userId))) return "mine";
+  return blocks.length ? "theirs" : null;
+}
+
 /**
  * Get paginated list of users this user has blocked (one-way: requester=userId).
  */
@@ -622,5 +638,6 @@ module.exports = {
   getFriendIds,
   isBlockedBetween,
   getBlockPartners,
+  blockDirection,
   getBlockedUsers,
 };

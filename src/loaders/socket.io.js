@@ -9,7 +9,7 @@ const {
 } = require("../api/services/pushNotification.service");
 const presenceService = require("../api/services/presence.service");
 const friendshipService = require("../api/services/friendship.service");
-const { getBlockPartners } = require("../api/services/friendship.service");
+const { blockDirection } = require("../api/services/friendship.service");
 const { assignRoles } = require("../api/game/roles.game");
 const {
   ba3atiAction,
@@ -324,9 +324,13 @@ module.exports = (server) => {
     }
 
     // Refused only when the joiner and the host block each other (either way); rejoins skip this.
-    const partners = await getBlockPartners(playerId);
-    if (partners.has(String(room.host))) {
-      socket.emit("joinError", { message: "لا يمكنك الانضمام إلى هذه الغرفة" });
+    const block = await blockDirection(playerId, room.host);
+    if (block) {
+      socket.emit("joinError", {
+        message: block === "mine"
+          ? "إنت حاظر صاحب الغرفة. فك الحظر من «اللاعبون المحظورون» في الإعدادات عشان تدخل."
+          : "صاحب الغرفة حاظرك، ما بتقدر تدخل الغرفة دي.",
+      });
       return;
     }
 
