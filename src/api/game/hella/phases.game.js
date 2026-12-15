@@ -33,6 +33,7 @@ function matchInfo(room) {
         userId: pidOf(p),
         name: p.player.name || "",
         character: p.player.hellaCharacter || "man",
+        pet: p.player.hellaLoadout?.pet || null,
         roleId: p.roleId,
         alive: p.status === "alive",
       })),

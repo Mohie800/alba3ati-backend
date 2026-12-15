@@ -2,10 +2,12 @@ const ShopItem = require("../models/shopItem.model");
 const User = require("../models/user.model");
 const CoinTransaction = require("../models/coinTransaction.model");
 const AppSettings = require("../models/appSettings.model");
+const { HELLA_SLOT, HELLA_TYPES, isHellaType } = require("../services/hellaItems");
 
 exports.getItems = async (req, res) => {
   try {
-    const items = await ShopItem.find({ isActive: true }).sort({
+    // الحلة items (pets) come from cards, never the coin shop.
+    const items = await ShopItem.find({ isActive: true, type: { $nin: HELLA_TYPES } }).sort({
       sortOrder: 1,
     });
     res.json({ success: true, data: { items } });
@@ -17,13 +19,19 @@ exports.getItems = async (req, res) => {
 exports.getOwned = async (req, res) => {
   try {
     const user = await User.findById(req.params.userId).select(
-      "ownedFrames frame ownedNameColors nameColor ownedProfilePictures equippedProfilePicture hellaCharacter",
+      "ownedFrames frame ownedNameColors nameColor ownedProfilePictures equippedProfilePicture hellaCharacter ownedHellaItems hellaLoadout",
     );
     if (!user) {
       return res
         .status(404)
         .json({ success: false, message: "User not found" });
     }
+    // The coin shop never lists الحلة items, so دولابك gets the owned ones' names here.
+    const hellaItems = user.ownedHellaItems?.length
+      ? await ShopItem.find({ itemId: { $in: user.ownedHellaItems } })
+          .select("-_id itemId type name rarity")
+          .lean()
+      : [];
     res.json({
       success: true,
       data: {
@@ -34,6 +42,9 @@ exports.getOwned = async (req, res) => {
         ownedProfilePictures: user.ownedProfilePictures || [],
         equippedProfilePicture: user.equippedProfilePicture || null,
         hellaCharacter: user.hellaCharacter || "man",
+        ownedHellaItems: user.ownedHellaItems || [],
+        hellaLoadout: { pet: user.hellaLoadout?.pet || null },
+        hellaItems,
       },
     });
   } catch (err) {
@@ -60,6 +71,11 @@ exports.purchase = async (req, res) => {
       return res
         .status(404)
         .json({ success: false, message: "Item not found" });
+    }
+
+    // Pets are never sold for coins (they'll come from cards).
+    if (isHellaType(item.type)) {
+      return res.status(410).json({ success: false, error: "not_for_sale" });
     }
 
     // Map item type → the user array that tracks ownership of that cosmetic.
@@ -216,6 +232,42 @@ exports.equipProfilePicture = async (req, res) => {
       `[Shop] Profile picture equipped: user=${userId} pic=${profilePicture}`,
     );
     res.json({ success: true, equippedProfilePicture: profilePicture });
+  } catch (err) {
+    res.status(500).json({ success: false, message: "Server error" });
+  }
+};
+
+// PATCH { slot: "pet", itemId: string | null } — equip a الحلة cosmetic, or null to take it off.
+exports.equipHella = async (req, res) => {
+  try {
+    const { userId } = req.params;
+    const { slot, itemId } = req.body;
+    if (!Object.values(HELLA_SLOT).includes(slot) || (itemId !== null && typeof itemId !== "string")) {
+      return res.status(400).json({ success: false, error: "bad_request" });
+    }
+
+    if (itemId !== null) {
+      const item = await ShopItem.findOne({ itemId }).select("type").lean();
+      if (!item || HELLA_SLOT[item.type] !== slot) {
+        return res.status(400).json({ success: false, error: "wrong_slot" });
+      }
+    }
+
+    const field = `hellaLoadout.${slot}`;
+    const user = await User.findOneAndUpdate(
+      itemId === null ? { _id: userId } : { _id: userId, ownedHellaItems: itemId },
+      { $set: { [field]: itemId } },
+      { new: true, projection: "hellaLoadout" },
+    ).lean();
+    if (!user) {
+      const exists = await User.exists({ _id: userId });
+      return res
+        .status(exists ? 400 : 404)
+        .json({ success: false, error: exists ? "not_owned" : "not_found" });
+    }
+
+    console.info(`[Shop] Hella equipped: user=${userId} ${slot}=${itemId}`);
+    res.json({ success: true, hellaLoadout: { pet: user.hellaLoadout?.pet || null } });
   } catch (err) {
     res.status(500).json({ success: false, message: "Server error" });
   }

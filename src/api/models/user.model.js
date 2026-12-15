@@ -20,6 +20,11 @@ const userSchema = new mongoose.Schema({
   ownedNameColors: [{ type: String }],
   ownedProfilePictures: [{ type: String }], // itemIds of profile pictures the user owns
   ownedRoles: [{ type: String }], // roleIds of locked roles the user has unlocked
+  ownedHellaItems: [{ type: String }], // itemIds of الحلة cosmetics (every slot)
+  // Equipped الحلة cosmetics. Public: other players draw them.
+  hellaLoadout: {
+    pet: { type: String, default: null },
+  },
   // Store draws (plans/store-draws.md). Private: kept out of room payloads.
   draws: {
     cards: {

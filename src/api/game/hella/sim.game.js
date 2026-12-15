@@ -2,11 +2,16 @@ const H = require("./shared");
 const { currentLevel, levelFor } = require("./level.game");
 const { isBa3atiTeam } = require("../engine/rules");
 const { OMDA, JENABU } = require("./rules.game");
+const { PET_MEETS, PET_MEET_MS, petKind } = require("../../services/hellaItems");
 
 // Positions, bodies, cooldowns and chore timers live only in memory: never in
 // Mongo, never under withRoomLock. A restart turns the walk into a meeting.
 const MAX_INPUTS_PER_SEC = 30;
 const CHORE_SLACK_MS = 300;
+const PET_MEET_TILES = 2.2; // owners this close: their pets may meet
+const PET_MEET_CHANCE = 0.7; // per encounter; a pair that passed rolls again after PET_REROLL_MS
+const PET_REROLL_MS = 6000;
+const PET_PAIR_REST_MS = 30000;
 
 class HellaSim {
   constructor(roomId, emitter) {
@@ -124,6 +129,7 @@ class HellaSim {
       const p = this.players.get(m.userId) || this.newPlayer(m.userId, m.name, now);
       p.name = m.name || p.name;
       p.character = m.character || "man";
+      p.pet = m.pet || null;
       p.roleId = m.roleId;
       p.alive = m.alive;
       p.shieldUsed = (info.shieldUsedBy || []).includes(m.userId);
@@ -135,6 +141,7 @@ class HellaSim {
     }
     this.shields = new Set(info.shields || []);
     this.match = { phase: info.phase, endsAt: info.endsAt || null, progress: info.progress };
+    this.petPairs = new Map(); // "a:b" (player idx) -> when the pair may meet again
     this.emitRoster();
   }
 
@@ -473,6 +480,7 @@ class HellaSim {
    */
   tick(now = Date.now()) {
     const all = [...this.players.values()];
+    this.petMeets(all, now);
     while (this.footprints.length && now - this.footprints[0].at > H.FOOTPRINT_MS) this.footprints.shift();
     for (const me of all) {
       if (!me.socket) continue;
@@ -498,8 +506,40 @@ class HellaSim {
     }
   }
 
+  /**
+   * Pets of living owners standing close may meet. The server picks who and what, so every
+   * phone that sees them plays the same meeting ("petMeet" to whoever has either owner in view).
+   */
+  petMeets(all, now) {
+    if (!this.walking()) return;
+    const free = all.filter((p) => p.alive && p.pet && PET_MEETS[petKind(p.pet)] && now >= (p.petFreeAt || 0));
+    for (let i = 0; i < free.length; i++)
+      for (let j = i + 1; j < free.length; j++) {
+        const a = free[i];
+        const b = free[j];
+        if (now < (a.petFreeAt || 0) || now < (b.petFreeAt || 0)) continue;
+        if (petKind(a.pet) !== petKind(b.pet) || !H.withinTiles(a, b, PET_MEET_TILES)) continue;
+        const key = a.idx < b.idx ? `${a.idx}:${b.idx}` : `${b.idx}:${a.idx}`;
+        this.petPairs ??= new Map();
+        if (now < (this.petPairs.get(key) || 0)) continue;
+        this.petPairs.set(key, now + PET_REROLL_MS);
+        if (Math.random() > PET_MEET_CHANCE) continue;
+        const kinds = PET_MEETS[petKind(a.pet)];
+        const k = kinds[Math.floor(Math.random() * kinds.length)];
+        this.petPairs.set(key, now + PET_PAIR_REST_MS);
+        a.petFreeAt = b.petFreeAt = now + PET_MEET_MS[k];
+        for (const me of all) if (me.socket && (H.inView(me, a) || H.inView(me, b))) me.socket.emit("petMeet", { a: a.idx, b: b.idx, k });
+      }
+  }
+
   emitRoster() {
-    const players = [...this.players.values()].map((p) => ({ i: p.idx, id: p.userId, name: p.name, c: p.character || "man" }));
+    const players = [...this.players.values()].map((p) => ({
+      i: p.idx,
+      id: p.userId,
+      name: p.name,
+      c: p.character || "man",
+      ...(p.pet ? { lo: { p: p.pet } } : {}),
+    }));
     this.emitter.toRoom("roster", { players });
   }
 

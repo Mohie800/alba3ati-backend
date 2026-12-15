@@ -13,5 +13,6 @@ router.patch(
   requireUser(),
   shopController.equipProfilePicture,
 );
+router.patch("/equip-hella/:userId", requireUser(), shopController.equipHella);
 
 module.exports = router;

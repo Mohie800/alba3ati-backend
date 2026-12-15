@@ -7,6 +7,7 @@
     "test": "node --test \"src/tests/*.test.js\"",
     "dev": "nodemon src/app.js",
     "seed:admin": "node src/scripts/seedAdmin.js",
+    "seed:hella-pets": "node src/scripts/seedHellaPets.js",
     "flush:rooms": "node src/scripts/flushStaleRooms.js",
     "flush:incomplete": "node src/scripts/flushIncompleteGames.js",
     "zero:coins": "node src/scripts/zeroAllCoins.js"

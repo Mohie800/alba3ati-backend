@@ -5,7 +5,7 @@ const shopItemSchema = new mongoose.Schema(
     itemId: { type: String, required: true, unique: true },
     type: {
       type: String,
-      enum: ["frame", "nameColor", "profilePicture"],
+      enum: ["frame", "nameColor", "profilePicture", "hellaPet"],
       default: "frame",
     },
     name: { type: String, required: true },

@@ -4,6 +4,7 @@ const sharp = require("sharp");
 const ShopItem = require("../models/shopItem.model");
 const User = require("../models/user.model");
 const CoinTransaction = require("../models/coinTransaction.model");
+const { isHellaType } = require("../services/hellaItems");
 
 const shopItemsDir = path.join(process.cwd(), "uploads", "shop-items");
 if (!fs.existsSync(shopItemsDir)) {
@@ -143,8 +144,10 @@ exports.updateShopItem = async (req, res) => {
       return res.status(404).json({ success: false, message: "Item not found" });
     }
 
-    const { type, name, price, isActive, sortOrder, rarity, frameType, frameData, drawBanner } =
-      coerceItemBody(req.body);
+    const body = coerceItemBody(req.body);
+    // The admin form only knows frame and name colour; it must not turn a الحلة item into either.
+    if (isHellaType(existing.type)) body.type = existing.type;
+    const { type, name, price, isActive, sortOrder, rarity, frameType, frameData, drawBanner } = body;
     const effectiveType = type || existing.type;
 
     if (effectiveType === "profilePicture") {

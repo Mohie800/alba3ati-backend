@@ -433,11 +433,112 @@ async function writeRaw(buf, w, h, file) {
   await sharp(buf, { raw: { width: w, height: h, channels: 4 } }).png().toFile(file);
 }
 
+// ---- pets (الحلة shop) ----
+
+const PETS = ["goat"];
+const SHEET_ORDER = ["down-stand", "down-step", "up-stand", "up-step", "side-stand", "side-step1", "side-step2", "rest"];
+const PET_PAD = 8; // art px under the feet; VillageScene sets the origin from it
+
+/** Column runs with solid pixels in rows y0..y1, split where the gap is wider than 12 px. */
+function columnRuns(k, y0, y1) {
+  const runs = [];
+  let s = -1;
+  let gap = 0;
+  for (let x = 0; x <= k.W; x++) {
+    let solid = false;
+    for (let y = y0; x < k.W && y < y1 && !solid; y++) solid = k.data[(y * k.W + x) * 4 + 3] >= 200;
+    if (solid) {
+      if (s < 0) s = x;
+      gap = 0;
+    } else if (s >= 0 && ++gap > 12) {
+      runs.push([s, x - gap + 1]);
+      s = -1;
+    }
+  }
+  return runs;
+}
+
+/** Box of one figure: x0..x1 (padded for soft edges), rows y0..y1; sb = lowest solid row (the feet). */
+function figureBox(k, x0, x1, y0, y1) {
+  let l = k.W;
+  let t = k.H;
+  let r = -1;
+  let b = -1;
+  let sb = -1;
+  for (let y = y0; y < y1; y++)
+    for (let x = Math.max(0, x0 - 25); x < Math.min(k.W, x1 + 25); x++) {
+      const a = k.data[(y * k.W + x) * 4 + 3];
+      if (a >= 40) (l = Math.min(l, x)), (r = Math.max(r, x)), (t = Math.min(t, y)), (b = Math.max(b, y));
+      if (a >= 200) sb = Math.max(sb, y);
+    }
+  return { l, t, r, b, sb, cx: (x0 + x1) / 2 };
+}
+
+/**
+ * A pet takes two images: pet-<id>-down-stand.jpg (the pet beside the man, for its size) and
+ * pet-<id>-sheet.jpg (2 rows of 4 in SHEET_ORDER). Writes pet-<id>-<dir>-<stand|step1|step2> and pet-<id>-rest.
+ */
+async function pets(spritesDir) {
+  const manBox = bbox(await sharp(path.join(spritesDir, "v-down-stand.png")).ensureAlpha().raw().toBuffer({ resolveWithObject: true }).then(({ data, info }) => ({ data, W: info.width, H: info.height })), 128);
+  for (const id of PETS) {
+    // Size: the pet's height against the man's in the first image, applied to the game's man.
+    const pair = await key(raw(`pet-${id}-down-stand.jpg`));
+    const runs = columnRuns(pair, 0, pair.H);
+    if (runs.length < 2) throw new Error(`pet ${id}: man and pet not separated`);
+    const man = figureBox(pair, ...runs[0], 0, pair.H);
+    const pet = figureBox(pair, ...runs[runs.length - 1], 0, pair.H);
+    const petPx = ((pet.sb - pet.t) / (man.sb - man.t)) * manBox.height;
+
+    const k = await key(raw(`pet-${id}-sheet.jpg`));
+    const boxes = [];
+    for (const [y0, y1] of [[0, k.H >> 1], [k.H >> 1, k.H]]) for (const [x0, x1] of columnRuns(k, y0, y1)) boxes.push(figureBox(k, x0, x1, y0, y1));
+    if (boxes.length !== 8) throw new Error(`pet ${id}: expected 8 figures in the sheet, found ${boxes.length}`);
+    const s = petPx / (boxes[0].sb - boxes[0].t);
+    const cut = {};
+    for (const [i, bx] of boxes.entries()) {
+      const crop = { left: bx.l, top: bx.t, width: bx.r - bx.l + 1, height: bx.b - bx.t + 1 };
+      const buf = await img(k).extract(crop).resize({ width: Math.max(1, Math.round(crop.width * s)) }).png().toBuffer();
+      const m = await sharp(buf).metadata();
+      cut[SHEET_ORDER[i]] = { buf, w: m.width, h: m.height, ax: Math.round((bx.cx - bx.l) * s), ay: Math.round((bx.sb - bx.t) * s) };
+    }
+    const flop = async (f) => ({ ...f, buf: await sharp(f.buf).flop().png().toBuffer(), ax: f.w - f.ax });
+    // Front and back walk: the step and its mirror, like the man's.
+    const frames = {
+      "down-stand": cut["down-stand"],
+      "down-step1": cut["down-step"],
+      "down-step2": await flop(cut["down-step"]),
+      "up-stand": cut["up-stand"],
+      "up-step1": cut["up-step"],
+      "up-step2": await flop(cut["up-step"]),
+      "side-stand": cut["side-stand"],
+      "side-step1": cut["side-step1"],
+      "side-step2": cut["side-step2"],
+      rest: cut.rest,
+    };
+    // One canvas for every frame: feet PET_PAD above the bottom, body centre in the middle.
+    const all = Object.values(frames);
+    const half = Math.max(...all.map((f) => Math.max(f.ax, f.w - f.ax)));
+    const W = 2 * half;
+    const footY = Math.max(...all.map((f) => f.ay));
+    const H = footY + PET_PAD;
+    for (const [name, f] of Object.entries(frames)) {
+      const top = footY - f.ay;
+      const piece = await sharp(f.buf).extract({ left: 0, top: 0, width: f.w, height: Math.min(f.h, H - top) }).toBuffer();
+      await sharp({ create: { width: W, height: H, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0 } } })
+        .composite([{ input: piece, left: half - f.ax, top }])
+        .png()
+        .toFile(path.join(spritesDir, `pet-${id}-${name}.png`));
+    }
+    console.log(`pet ${id}: ${W}x${H}, ${Math.round(petPx)} px tall (man ${manBox.height})`);
+  }
+}
+
 async function main() {
   const piecesDir = path.join(dir, "pieces");
   const spritesDir = path.join(dir, "sprites");
   const groundDir = path.join(dir, "ground");
   for (const d of [piecesDir, spritesDir, groundDir]) fs.mkdirSync(d, { recursive: true });
+  if (process.argv.includes("--pets")) return pets(spritesDir);
 
   const meta = {};
   for (const [name, spec] of Object.entries(PIECES)) {
