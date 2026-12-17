@@ -56,7 +56,7 @@ function stateOf(user, ds) {
     coins: user.coins || 0,
     cards: d.cards,
     scrap: d.scrap,
-    giftAvailable: !d.giftClaimed && isOpen(E.BANNERS[E.WELCOME_CARD], ds),
+    giftAvailable: !!ds?.giftEnabled && !d.giftClaimed && isOpen(E.BANNERS[E.WELCOME_CARD], ds),
     welcomeCards: E.WELCOME_CARDS,
     welcomeCard: E.WELCOME_CARD,
     banners: Object.values(E.BANNERS)
@@ -185,6 +185,8 @@ exports.claimGift = async (req, res) => {
     const ds = await drawSettings();
     if (!ds.enabled) return fail(res, 403, "draws_closed");
     if (!isOpen(E.BANNERS[E.WELCOME_CARD], ds)) return fail(res, 400, "banner_ended");
+    // Gift switched off: already_claimed makes the app close the gift modal quietly.
+    if (!ds.giftEnabled) return fail(res, 400, "already_claimed");
     const updated = await User.findOneAndUpdate(
       { _id: req.body.userId, "draws.starterGiftClaimed": { $ne: true } },
       { $set: { "draws.starterGiftClaimed": true }, $inc: { [`draws.cards.${E.WELCOME_CARD}`]: E.WELCOME_CARDS } },

@@ -21,6 +21,7 @@ const appSettingsSchema = new mongoose.Schema(
       enabled: { type: Boolean, default: false },
       directBuy: { type: Boolean, default: true },
       starterEndsAt: { type: Date, default: null }, // باقة البداية closes then; null = open
+      giftEnabled: { type: Boolean, default: false }, // the 10 welcome cards
     },
     // A pet everyone may use from startsAt to endsAt. pushedFor/clearedFor: the startsAt/endsAt already handled.
     petPromo: {
