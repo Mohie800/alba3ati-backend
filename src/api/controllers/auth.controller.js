@@ -5,6 +5,12 @@ const config = require("../../config/config");
 const { recordNewUser } = require("../game/dailyStats.game");
 const { verifyGoogleToken } = require("../../utils/google");
 const {
+  verifyAppleToken,
+  canRevoke,
+  exchangeAppleCode,
+  revokeAppleToken,
+} = require("../../utils/apple");
+const {
   isDeviceNew,
   markDeviceSeen,
   linkReferral,
@@ -112,13 +118,13 @@ exports.deleteAccount = async (req, res) => {
         .json({ success: false, error: "userId is required" });
     }
 
-    const user = await User.findById(userId);
+    const user = await User.findById(userId).select("+appleRefreshToken");
     if (!user) {
       return res.status(404).json({ success: false, error: "User not found" });
     }
 
-    // Verify device ID matches (skip for Google users)
-    if (user.authProvider !== "google") {
+    // Verify device ID matches (guests only: the others can sign in on several devices)
+    if (user.authProvider === "guest") {
       const normalizedDeviceId = normalizeDeviceId(deviceId);
       if (
         normalizedDeviceId &&
@@ -181,6 +187,11 @@ exports.deleteAccount = async (req, res) => {
     ]);
 
     forgetUser(userId);
+    if (user.appleRefreshToken) {
+      revokeAppleToken(user.appleRefreshToken).catch((err) =>
+        console.error("Apple token revoke error:", err.message),
+      );
+    }
     res.json({
       success: true,
       message: "Account and all associated data deleted",
@@ -534,6 +545,157 @@ exports.linkGoogle = async (req, res) => {
       });
     }
     res.status(500).json({ success: false, error: "حدث خطأ، حاول مرة أخرى" });
+  }
+};
+
+const activeBan = async (deviceId) => {
+  const ban = deviceId ? await BannedDevice.findOne({ deviceId }) : null;
+  if (!ban || (ban.expiresAt && ban.expiresAt < new Date())) return null;
+  return ban;
+};
+
+// Apple's code works once and for 5 minutes, so it is exchanged at every sign-in.
+const saveAppleToken = async (userId, code) => {
+  if (!code) return;
+  if (!canRevoke()) return console.warn("Apple key not set: token not saved for revoking");
+  try {
+    const appleRefreshToken = await exchangeAppleCode(code);
+    if (appleRefreshToken) await User.updateOne({ _id: userId }, { $set: { appleRefreshToken } });
+  } catch (err) {
+    console.error("Apple code exchange error:", err.message);
+  }
+};
+
+const appleError = (res, error, label) => {
+  if (error.code === 11000) {
+    return res.status(409).json({
+      success: false,
+      code: "ALREADY_LINKED",
+      error: "هذا الحساب مرتبط بحساب آخر",
+    });
+  }
+  console.error(`${label} error:`, error.message);
+  const badToken = ["JsonWebTokenError", "TokenExpiredError", "NotBeforeError"].includes(error.name);
+  res.status(badToken ? 401 : 500).json({
+    success: false,
+    code: badToken ? "BAD_APPLE_TOKEN" : undefined,
+    error: "حدث خطأ، حاول مرة أخرى",
+  });
+};
+
+exports.appleContinue = async (req, res) => {
+  try {
+    const { identityToken, authorizationCode, name, deviceId } = req.body;
+    if (!identityToken) {
+      return res.status(400).json({ success: false, error: "identityToken is required" });
+    }
+
+    const { appleId, email } = await verifyAppleToken(identityToken);
+    const device = normalizeDeviceId(deviceId);
+    const ban = await activeBan(device);
+    if (ban) {
+      return res.status(403).json({
+        success: false,
+        code: "DEVICE_BANNED",
+        error: "This device has been banned",
+        reason: ban.reason,
+        expiresAt: ban.expiresAt,
+      });
+    }
+
+    let user = await User.findOne({ appleId });
+    if (!user && email) {
+      // Same verified email as a Google account: one player, one account.
+      user = await User.findOne({ email });
+      if (user) {
+        user.appleId = appleId;
+        if (user.authProvider === "guest") user.authProvider = "apple";
+      }
+    }
+
+    const isNew = !user;
+    const deviceIsNew = isNew && (await isDeviceNew(device));
+    if (isNew) {
+      user = await User.create({
+        name: (typeof name === "string" && name.trim().slice(0, 20)) || "لاعب",
+        email: email || undefined,
+        appleId,
+        authProvider: "apple",
+        deviceId: device,
+        referralEligible: deviceIsNew,
+      });
+      recordNewUser();
+      ensureReferralCode(user).catch((err) => console.error("ensureReferralCode error:", err));
+    } else {
+      if (device) user.deviceId = device;
+      await user.save();
+    }
+    if (device) markDeviceSeen(device);
+    saveAppleToken(user._id, authorizationCode);
+
+    res.status(isNew ? 201 : 200).json({
+      success: true,
+      data: {
+        user: {
+          id: user._id,
+          name: user.name,
+          email: user.email,
+          authProvider: user.authProvider,
+          createdAt: user.createdAt,
+        },
+        token: signUserToken(user),
+        isNew,
+        canEnterReferral: deviceIsNew,
+      },
+    });
+  } catch (error) {
+    appleError(res, error, "Apple sign-in");
+  }
+};
+
+exports.linkApple = async (req, res) => {
+  try {
+    const { identityToken, authorizationCode } = req.body;
+    if (!identityToken) {
+      return res.status(400).json({ success: false, error: "identityToken is required" });
+    }
+
+    const { appleId, email } = await verifyAppleToken(identityToken);
+    const user = await User.findById(req.userId);
+    if (!user) {
+      return res.status(404).json({ success: false, error: "User not found" });
+    }
+    const taken = await User.findOne({
+      $or: [{ appleId }, ...(email ? [{ email }] : [])],
+      _id: { $ne: user._id },
+    });
+    if (taken || user.authProvider !== "guest") {
+      return res.status(409).json({
+        success: false,
+        code: "ALREADY_LINKED",
+        error: taken ? "هذا الحساب مرتبط بحساب آخر" : "حسابك مرتبط بالفعل",
+      });
+    }
+
+    user.appleId = appleId;
+    if (email) user.email = email;
+    user.authProvider = "apple";
+    await user.save();
+    saveAppleToken(user._id, authorizationCode);
+
+    res.json({
+      success: true,
+      data: {
+        user: {
+          id: user._id,
+          name: user.name,
+          email: user.email,
+          authProvider: user.authProvider,
+        },
+      },
+    });
+  } catch (error) {
+    appleError(res, error, "Link Apple");
   }
 };
 

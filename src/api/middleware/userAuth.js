@@ -33,9 +33,10 @@ const deny = (res, status, code) =>
   res.status(status).json({ success: false, code, error: "سجّل دخولك تاني" });
 
 // The user id the request names (in `fields`) must be the token's. Sets req.userId when a token is checked.
-function requireUser(fields = DEFAULT_FIELDS) {
+// always: needs a token whatever the mode, for routes only new apps call.
+function requireUser(fields = DEFAULT_FIELDS, { always = false } = {}) {
   return async (req, res, next) => {
-    const mode = await authMode();
+    const mode = always ? "enforce" : await authMode();
     if (mode === "off") return next();
 
     const token = bearer(req);

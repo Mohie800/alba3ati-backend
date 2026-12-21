@@ -16,6 +16,7 @@ Alba3ati is a real-time multiplayer game server for a Sudanese Mafia/Werewolf va
 
 - MongoDB running locally (default: `mongodb://localhost:27017/madb`)
 - `.env` file with: `NODE_ENV`, `PORT`, `MONGO_URI`, `JWT_SECRET`, `GOOGLE_CLIENT_ID`
+- Sign in with Apple token revocation: `APPLE_TEAM_ID`, `APPLE_KEY_ID`, `APPLE_PRIVATE_KEY` (the .p8 contents on one line, newlines as `\n`)
 
 ## Architecture
 

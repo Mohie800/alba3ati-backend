@@ -51,4 +51,11 @@ module.exports = {
   // Built content packs (scripts/build-hella-pack.js), served at /hella-packs.
   hellaPacksDir: process.env.HELLA_PACKS_DIR || require("path").join(process.cwd(), "hella-packs"),
   googleClientIds: parseGoogleClientIds(),
+  // Sign in with Apple. The key is only needed to revoke tokens on account deletion.
+  apple: {
+    clientId: process.env.APPLE_CLIENT_ID || "com.alba3ati.app",
+    teamId: process.env.APPLE_TEAM_ID,
+    keyId: process.env.APPLE_KEY_ID,
+    privateKey: process.env.APPLE_PRIVATE_KEY?.replace(/\\n/g, "\n"),
+  },
 };

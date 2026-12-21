@@ -57,7 +57,7 @@ function buildAudience(raw) {
     if (Object.keys(games).length) filter["stats.gamesPlayed"] = games;
   }
 
-  if (raw.authProvider === "guest" || raw.authProvider === "google") {
+  if (["guest", "google", "apple"].includes(raw.authProvider)) {
     audience.authProvider = raw.authProvider;
     filter.authProvider = raw.authProvider;
   }

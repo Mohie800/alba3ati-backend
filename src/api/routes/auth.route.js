@@ -38,6 +38,12 @@ router.post("/google-login", authController.googleLogin);
 // POST /api/auth/link-google
 router.post("/link-google", requireUser(), authController.linkGoogle);
 
+// POST /api/auth/apple: signs in, or creates the account the first time
+router.post("/apple", authController.appleContinue);
+
+// POST /api/auth/link-apple
+router.post("/link-apple", requireUser(undefined, { always: true }), authController.linkApple);
+
 // POST /api/auth/push-token
 router.post("/push-token", requireUser(), notificationController.savePushToken);
 

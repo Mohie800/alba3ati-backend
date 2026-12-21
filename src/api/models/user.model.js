@@ -4,7 +4,9 @@ const userSchema = new mongoose.Schema({
   name: { type: String },
   email: { type: String, unique: true, sparse: true, lowercase: true, trim: true },
   googleId: { type: String, unique: true, sparse: true },
-  authProvider: { type: String, enum: ["guest", "google"], default: "guest" },
+  appleId: { type: String, unique: true, sparse: true, select: false },
+  appleRefreshToken: { type: String, select: false }, // only for revoking it on account deletion
+  authProvider: { type: String, enum: ["guest", "google", "apple"], default: "guest" },
   profilePicture: { type: String, default: null },
   deviceId: { type: String, default: null },
   // Bumped to sign the player out everywhere; login tokens carry it as `v`.

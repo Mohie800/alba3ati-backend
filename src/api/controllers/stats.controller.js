@@ -79,7 +79,7 @@ const PLAYER_SORTS = {
   name: "name",
 };
 
-// ?search=&authProvider=guest|google&referred=yes|no&activity=played|never&from=&to=&sort=-coins
+// ?search=&authProvider=guest|google|apple&referred=yes|no&activity=played|never&from=&to=&sort=-coins
 exports.getPlayers = async (req, res) => {
   try {
     const { page, limit, skip } = paging(req.query);
@@ -103,7 +103,7 @@ exports.getPlayers = async (req, res) => {
         query.$or = or;
       }
     }
-    if (req.query.authProvider === "guest" || req.query.authProvider === "google") {
+    if (["guest", "google", "apple"].includes(req.query.authProvider)) {
       query.authProvider = req.query.authProvider;
     }
     if (req.query.referred === "yes") query.referredBy = { $ne: null };
