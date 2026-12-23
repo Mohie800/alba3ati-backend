@@ -82,6 +82,51 @@ exports.getReports = async (req, res) => {
   }
 };
 
+const HISTORY_LIMIT = 50;
+
+// Everything on record about a reported player, apart from the report being viewed.
+async function playerHistory(playerId, deviceId, excludeReportId) {
+  const others = { reportedPlayer: playerId, _id: { $ne: excludeReportId } };
+  const [reports, statuses, reporters, ban] = await Promise.all([
+    Report.find(others)
+      .select("reporterName reason details status adminNote resolvedBy resolvedAt banExpiresAt createdAt")
+      .populate("resolvedBy", "username")
+      .sort({ createdAt: -1 })
+      .limit(HISTORY_LIMIT),
+    Report.aggregate([
+      { $match: others },
+      { $group: { _id: "$status", count: { $sum: 1 } } },
+    ]),
+    Report.distinct("reporter", others),
+    deviceId
+      ? BannedDevice.findOne({
+          deviceId: deviceId.trim().toLowerCase(),
+          $or: [{ expiresAt: null }, { expiresAt: { $gt: new Date() } }],
+        }).populate("bannedBy", "username")
+      : null,
+  ]);
+
+  const counts = { total: 0, pending: 0, dismissed: 0, warned: 0, banned: 0 };
+  for (const { _id, count } of statuses) {
+    counts[_id] = count;
+    counts.total += count;
+  }
+
+  return {
+    counts,
+    reporterCount: reporters.length,
+    activeBan: ban
+      ? {
+          reason: ban.reason,
+          bannedAt: ban.bannedAt,
+          expiresAt: ban.expiresAt,
+          bannedBy: ban.bannedBy?.username || null,
+        }
+      : null,
+    reports,
+  };
+}
+
 exports.getReportDetail = async (req, res) => {
   try {
     const report = await Report.findById(req.params.id)
@@ -94,7 +139,14 @@ exports.getReportDetail = async (req, res) => {
       return res.status(404).json({ success: false, message: "Report not found" });
     }
 
-    res.json({ success: true, data: { report } });
+    // A deleted account populates to null; its raw id still finds the history.
+    const history = await playerHistory(
+      report.reportedPlayer?._id || report.populated("reportedPlayer"),
+      report.reportedPlayer?.deviceId,
+      report._id
+    );
+
+    res.json({ success: true, data: { report, history } });
   } catch (err) {
     console.error("Get report detail error:", err);
     res.status(500).json({ success: false, message: "Server error" });
@@ -186,6 +238,7 @@ exports.resolveReport = async (req, res) => {
 
     report.status = action;
     report.adminNote = adminNote || null;
+    if (action === "banned") report.banExpiresAt = expiresAt ? new Date(expiresAt) : null;
     report.resolvedBy = req.admin.id;
     report.resolvedAt = new Date();
     await report.save();

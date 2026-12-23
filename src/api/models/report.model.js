@@ -21,9 +21,12 @@ const reportSchema = new mongoose.Schema({
   adminNote: { type: String, default: null },
   resolvedBy: { type: mongoose.Schema.Types.ObjectId, ref: "Admin", default: null },
   resolvedAt: { type: Date, default: null },
+  // Set on bans only: null = permanent, missing = banned before this was recorded.
+  banExpiresAt: { type: Date },
   createdAt: { type: Date, default: Date.now },
 });
 
 reportSchema.index({ reporter: 1, reportedPlayer: 1, room: 1 }, { unique: true });
+reportSchema.index({ reportedPlayer: 1, createdAt: -1 });
 
 module.exports = mongoose.model("Report", reportSchema);
