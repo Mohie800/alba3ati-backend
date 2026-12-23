@@ -184,6 +184,7 @@ exports.deleteAccount = async (req, res) => {
         : []),
       // Delete the user
       User.findByIdAndDelete(userId),
+      require("../game/gameRecord.game").forgetPlayer(userId),
     ]);
 
     forgetUser(userId);

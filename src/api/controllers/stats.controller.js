@@ -368,6 +368,7 @@ exports.deletePlayer = async (req, res) => {
         $or: [{ requester: req.params.id }, { recipient: req.params.id }],
       }),
       CoinTransaction.deleteMany({ user: req.params.id }),
+      require("../game/gameRecord.game").forgetPlayer(req.params.id),
     ]);
 
     res.json({ success: true, message: "Player deleted" });

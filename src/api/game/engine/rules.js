@@ -21,6 +21,8 @@ const ERRORS = {
   kabeerConvertTeam: "لا يمكن تحويل لاعب من فريق البعاتي",
   wadAlzalatUsed: "لقد استخدمت جردل الماء بالفعل",
   invalidDistribution: "توزيع الأدوار غير صالح",
+  noBa3ati: "لازم يكون في بعاتي واحد على الأقل",
+  tooManyBa3ati: "البعاتي لازم يكونوا أقل من نص اللاعبين",
 };
 
 // Action type -> role that performs it; `used` key for once-per-game actions.
@@ -322,6 +324,9 @@ const decideWinner = (alivePlayers, { parity = false } = {}) => {
 
 const winnerOf = (state) => decideWinner(state.players.filter((p) => p.alive));
 
+const rolePool = (distribution) =>
+  Object.entries(distribution).flatMap(([roleId, count]) => Array(count).fill(roleId));
+
 const validateDistribution = (distribution, playerCount) => {
   const counts = Object.values(distribution || {});
   const total = counts.reduce((sum, c) => sum + (Number(c) || 0), 0);
@@ -332,15 +337,17 @@ const validateDistribution = (distribution, playerCount) => {
   ) {
     return { ok: false, error: ERRORS.invalidDistribution };
   }
+  if (!Object.keys(distribution).every((id) => /^[1-9]$/.test(id))) return { ok: false, error: ERRORS.invalidDistribution };
+  // One-sided teams end the game after a single night. Count only the roles assignRoles will deal.
+  const ba3ati = rolePool(distribution).slice(0, playerCount).filter(isBa3atiTeam).length;
+  if (ba3ati === 0) return { ok: false, error: ERRORS.noBa3ati };
+  if (ba3ati * 2 >= playerCount) return { ok: false, error: ERRORS.tooManyBa3ati };
   return { ok: true };
 };
 
 // Returns { [playerId]: roleId }. Extra roles in the pool beyond the player count are dropped.
 const assignRoles = (playerIds, distribution, rng = Math.random) => {
-  const pool = [];
-  Object.entries(distribution).forEach(([roleId, count]) => {
-    for (let i = 0; i < count; i++) pool.push(roleId);
-  });
+  const pool = rolePool(distribution);
   const shuffled = [...playerIds];
   for (let i = shuffled.length - 1; i > 0; i--) {
     const j = Math.floor(rng() * (i + 1));

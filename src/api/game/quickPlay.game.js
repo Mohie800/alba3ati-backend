@@ -18,6 +18,7 @@ const { getBlockPartners } = require("../services/friendship.service");
 const { withRoomLock, runDetached } = require("./roomLock");
 const { PLAYER_POPULATE, pidOf, hasPlayer } = require("./roomUtils");
 const { seatSocket, takeOverSeat } = require("./roomMembership");
+const { markDealt } = require("./gameRecord.game");
 const { broadcastRoomsUpdate } = require("./roomsList");
 
 // Serializes matchmaking so two simultaneous requests can't each create a
@@ -258,6 +259,7 @@ const autoStartQuickPlayGame = async (io, roomId) => {
     shuffledPlayers.forEach((player, index) => {
       player.roleId = rolePool[index];
     });
+    markDealt(room, distribution);
 
     // Update room state
     room.status = "playing";

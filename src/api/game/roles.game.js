@@ -7,6 +7,7 @@ const { setPhase, startPhaseTimer } = require("./timer.game");
 const { withRoomLock } = require("./roomLock");
 const { PLAYER_POPULATE, pidOf } = require("./roomUtils");
 const { validateDistribution, assignRoles } = require("./engine/rules");
+const { markDealt } = require("./gameRecord.game");
 
 exports.assignRoles = (io, socket, arg) => {
   const roomId = arg && arg.roomId;
@@ -34,8 +35,9 @@ const assignRolesLocked = async (
     // Entries of deleted users (null) are hidden from clients, so they are
     // neither counted nor dealt a role.
     const realPlayers = room.players.filter((p) => p.player);
-    if (!validateDistribution(distribution, realPlayers.length).ok) {
-      socket.emit("assignmentError", { message: "توزيع الأدوار غير صالح" });
+    const check = validateDistribution(distribution, realPlayers.length);
+    if (!check.ok) {
+      socket.emit("assignmentError", { message: check.error });
       return;
     }
 
@@ -77,6 +79,7 @@ const assignRolesLocked = async (
     realPlayers.forEach((player) => {
       player.roleId = dealt[pidOf(player)];
     });
+    markDealt(room, distribution);
 
     // Update room with assignments
     setPhase(room, "night", ROUND_TIME);

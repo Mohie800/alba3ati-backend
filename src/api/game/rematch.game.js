@@ -9,6 +9,7 @@ const {
 const { withRoomLock } = require("./roomLock");
 const { PLAYER_POPULATE, pidOf, hasPlayer } = require("./roomUtils");
 const { seatSocket } = require("./roomMembership");
+const { markDealt } = require("./gameRecord.game");
 const { clearAllGracePeriodsForRoom } = require("./disconnect.game");
 const {
   calculateRandomDistribution,
@@ -281,6 +282,7 @@ const resetRoomForRematch = (room) => {
   room.mutedPlayers = [];
   room.roleDeclarations = new Map();
   room.gameResult = null;
+  room.deal = undefined;
   room.roundNumber = 1;
   room.votes = [];
   room.rematchAccepted = [];
@@ -296,6 +298,7 @@ const resetRoomForRematch = (room) => {
   // Reset player states
   room.players.forEach((p) => {
     p.roleId = null;
+    p.dealtRoleId = null;
     p.status = "alive";
     p.night = 1;
     p.kills = 0;
@@ -360,6 +363,7 @@ const autoStartQuickPlayRematch = async (io, room) => {
   players.forEach((player, index) => {
     player.roleId = rolePool[index];
   });
+  markDealt(room, distribution);
 
   setPhase(room, "night", ROUND_TIME);
   room.discussionTime = QUICK_PLAY_DISCUSSION_TIME;

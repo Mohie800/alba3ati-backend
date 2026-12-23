@@ -8,6 +8,7 @@ const RoomSchema = new mongoose.Schema(
       {
         player: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
         roleId: { type: String || null, default: null },
+        dealtRoleId: { type: String, default: null }, // secret, for the game record
         status: { type: String, enum: ["alive", "dead"], default: "alive" },
         night: { type: Number, default: 1 },
         kills: { type: Number, default: 0 },
@@ -62,6 +63,12 @@ const RoomSchema = new mongoose.Schema(
     // When the current timed phase ends; null for phases that wait on players.
     phaseEndsAt: { type: Date, default: null },
     gameResult: { type: String, default: null },
+    // How the running game was dealt; secret, for the game record.
+    deal: {
+      by: { type: String },
+      at: { type: Date },
+      distribution: { type: Map, of: Number },
+    },
     // Rematches reuse this document; these keep what earlier games in the room did
     gamesCompleted: { type: Number, default: 0 },
     gameHistory: [
@@ -133,6 +140,8 @@ RoomSchema.index({ "players.player": 1, status: 1 });
 RoomSchema.set("toJSON", {
   transform(doc, ret) {
     if (Array.isArray(ret.players)) ret.players = ret.players.filter((p) => p.player);
+    (ret.players || []).forEach((p) => delete p.dealtRoleId);
+    delete ret.deal;
     if (ret.hella) {
       const { chores, bodies, shields, shieldUsedBy, ...pub } = ret.hella;
       const real = (chores || []).filter((c) => !c.fake);

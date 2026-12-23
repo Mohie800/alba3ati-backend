@@ -9,6 +9,7 @@ const { decideWinner } = require("../engine/rules");
 const { broadcastRoomsUpdate } = require("../roomsList");
 const R = require("./rules.game");
 const { sims } = require("./sim.game");
+const { markDealt } = require("../gameRecord.game");
 const { currentPackVersion, levelFor } = require("./level.game");
 
 const DEV_HOST = "69c9ab1a6631e3885a13ed49";
@@ -92,6 +93,7 @@ async function dealAndWalk(io, room) {
     p.status = "alive";
     p.playStatus = "playing";
   });
+  markDealt(room);
   // The pack published now is the one this game is played on, to the end.
   room.hella.packVersion = currentPackVersion();
   const level = levelFor(room.hella.packVersion);

@@ -280,6 +280,20 @@ test("validateDistribution", () => {
   assert.equal(R.validateDistribution({ 1: 1, 2: 9 }, 5).ok, true);
 });
 
+test("validateDistribution refuses one-sided teams", () => {
+  const err = (d, n) => R.validateDistribution(d, n).error;
+  assert.equal(err({ 1: 0, 2: 5 }, 5), R.ERRORS.noBa3ati);
+  assert.equal(err({ 2: 2, 5: 1, 3: 2 }, 5), R.ERRORS.noBa3ati);
+  assert.equal(err({ 1: 4, 7: 1 }, 5), R.ERRORS.tooManyBa3ati);
+  assert.equal(err({ 1: 3, 2: 2 }, 5), R.ERRORS.tooManyBa3ati);
+  assert.equal(err({ 1: 2, 7: 1, 2: 3 }, 6), R.ERRORS.tooManyBa3ati);
+  assert.equal(err({ 1: 2, 2: 3 }, 5), undefined);
+  assert.equal(err({ 7: 1, 2: 4 }, 5), undefined);
+  // The Kabeer is past the player count here, so nobody would be dealt it.
+  assert.equal(err({ 2: 5, 7: 1 }, 5), R.ERRORS.noBa3ati);
+  assert.equal(err({ 1: 1, 2: 3, 99: 1 }, 5), R.ERRORS.invalidDistribution);
+});
+
 test("assignRoles deals every player a role from the pool", () => {
   let seed = 1;
   const rng = () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646;

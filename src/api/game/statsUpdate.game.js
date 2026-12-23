@@ -134,7 +134,7 @@ async function updatePlayerStats(room, gameResult) {
           amount: earned,
           balance: newBalance,
           type: earned === gameWinCoins ? "game_win" : "game_complete",
-          meta: { roomId: room.roomId, gameResult },
+          meta: { roomId: room.roomId, gameResult, gameNumber: room.gamesCompleted },
         });
       }
     }

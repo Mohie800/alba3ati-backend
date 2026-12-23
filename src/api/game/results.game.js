@@ -5,6 +5,7 @@ const { advanceToVoting } = require("./skipDiscussion.game");
 const { getRoleDeclarations } = require("./declareRole.game");
 const { updatePlayerStats } = require("./statsUpdate.game");
 const { recordGameEnd } = require("./dailyStats.game");
+const { recordGame } = require("./gameRecord.game");
 const { PLAYER_POPULATE } = require("./roomUtils");
 const { decideWinner } = require("./engine/rules");
 
@@ -22,14 +23,16 @@ const finishGame = async (io, room, win) => {
   setPhase(room, "gameOver");
   room.gameResult = win;
   room.gamesCompleted = (room.gamesCompleted || 0) + 1;
+  const endedAt = new Date();
   room.gameHistory.push({
     result: win,
-    endedAt: new Date(),
+    endedAt,
     playerCount: room.players.filter((p) => p.player).length,
     rounds: room.roundNumber,
   });
   if (room.gameHistory.length > 50) room.gameHistory.splice(0, room.gameHistory.length - 50);
   await room.save();
+  await recordGame(room, win, endedAt);
   const coinRewards = await updatePlayerStats(room, win);
   recordGameEnd(room, win);
   io.to(roomId).emit("gameOver", { room, win, coinRewards });
