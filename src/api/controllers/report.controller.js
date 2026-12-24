@@ -2,6 +2,7 @@ const Report = require("../models/report.model");
 const { containsRegex, dateRange } = require("../../utils/listQuery");
 const User = require("../models/user.model");
 const BannedDevice = require("../models/bannedDevice.model");
+const { kickBanned } = require("../services/banEnforcement.service");
 const Notification = require("../models/notification.model");
 const { sendPushNotification } = require("../services/pushNotification.service");
 
@@ -218,22 +219,29 @@ exports.resolveReport = async (req, res) => {
     // BAN / TEMP-BLOCK: create or refresh a device ban (optionally time-limited)
     if (action === "banned") {
       const reportedUser = await User.findById(report.reportedPlayer);
-      if (reportedUser && reportedUser.deviceId) {
-        // Normalize to match ban enforcement (socket.io + auth use trim().toLowerCase())
-        const normalizedId = reportedUser.deviceId.trim().toLowerCase();
-        await BannedDevice.findOneAndUpdate(
-          { deviceId: normalizedId },
-          {
-            $set: {
-              deviceId: normalizedId,
-              reason: adminNote || `Banned via report: ${report.reason}`,
-              bannedBy: req.admin.id,
-              expiresAt: expiresAt ? new Date(expiresAt) : null,
-            },
-          },
-          { upsert: true, new: true, setDefaultsOnInsert: true }
-        );
+      // Normalize to match ban enforcement (socket.io + auth use trim().toLowerCase())
+      const normalizedId = reportedUser?.deviceId?.trim().toLowerCase();
+      if (!normalizedId) {
+        return res.status(409).json({
+          success: false,
+          message: reportedUser
+            ? "Not banned: this player has no device ID saved. The report is still open."
+            : "Not banned: this account was deleted. The report is still open.",
+        });
       }
+      await BannedDevice.findOneAndUpdate(
+        { deviceId: normalizedId },
+        {
+          $set: {
+            deviceId: normalizedId,
+            reason: adminNote || `Banned via report: ${report.reason}`,
+            bannedBy: req.admin.id,
+            expiresAt: expiresAt ? new Date(expiresAt) : null,
+          },
+        },
+        { upsert: true, new: true, setDefaultsOnInsert: true }
+      );
+      kickBanned(req, normalizedId, expiresAt);
     }
 
     report.status = action;

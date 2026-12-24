@@ -367,6 +367,13 @@ async function getBlockPartners(userId) {
   return partners;
 }
 
+// Ids this user has blocked (not those who blocked them).
+async function getBlockedIds(userId) {
+  if (!userId) return new Set();
+  const ids = await Friendship.distinct("recipient", { requester: userId, status: "blocked" });
+  return new Set(ids.map(String));
+}
+
 // Who blocked whom between `userId` and `otherId`: "mine" (userId blocked), "theirs", or null. "mine" wins when both.
 async function blockDirection(userId, otherId) {
   if (!userId || !otherId || String(userId) === String(otherId)) return null;
@@ -638,6 +645,7 @@ module.exports = {
   getFriendIds,
   isBlockedBetween,
   getBlockPartners,
+  getBlockedIds,
   blockDirection,
   getBlockedUsers,
 };

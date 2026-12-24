@@ -1,5 +1,6 @@
 const BannedDevice = require("../models/bannedDevice.model");
 const { paging, containsRegex } = require("../../utils/listQuery");
+const { kickBanned } = require("../services/banEnforcement.service");
 
 const normalizeDeviceId = (id) => id.trim().toLowerCase();
 
@@ -45,6 +46,7 @@ exports.banDevice = async (req, res) => {
         expiresAt: expiresAt ? new Date(expiresAt) : null,
       });
 
+      kickBanned(req, normalized, ban.expiresAt);
       res.status(201).json({ success: true, data: { ban } });
     } catch (err) {
       // Handle race condition: if another request created the ban between our check and create

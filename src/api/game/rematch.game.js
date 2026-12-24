@@ -11,6 +11,7 @@ const { PLAYER_POPULATE, pidOf, hasPlayer } = require("./roomUtils");
 const { seatSocket } = require("./roomMembership");
 const { markDealt } = require("./gameRecord.game");
 const { clearAllGracePeriodsForRoom } = require("./disconnect.game");
+const { getBlockedIds } = require("../services/friendship.service");
 const {
   calculateRandomDistribution,
 } = require("../../utils/randomDistribution");
@@ -34,6 +35,17 @@ const hasEnoughPlayers = (room, count) => {
   if (room.isQuickPlay) return count >= QUICK_PLAY_MIN_PLAYERS;
   if (room.host?.toString() === DEV_HOST_ID) return true;
   return count > 4;
+};
+
+// Players the host blocked stay out of the next game. Quick play has no real host.
+const blockedByHost = (room) => getBlockedIds(room.isQuickPlay ? null : room.host);
+const HOST_BLOCKED = { message: "صاحب الغرفة حاظرك، ما بتقدر تدخل الجولة الجاية." };
+
+// Accepted, still connected and not blocked by the host.
+const getEligibleIds = async (io, room) => {
+  const connected = getConnectedPlayerIds(io, room.roomId);
+  const blocked = await blockedByHost(room);
+  return room.rematchAccepted.filter((id) => connected.has(id) && !blocked.has(String(id)));
 };
 
 const lockedByRoom = (fn) => (io, socket, arg) => {
@@ -95,6 +107,11 @@ const acceptRematch = lockedByRoom(async (io, socket, { roomId }) => {
     // Idempotent
     if (room.rematchAccepted.includes(playerId)) return;
 
+    if ((await blockedByHost(room)).has(playerId)) {
+      socket.emit("rematchError", HOST_BLOCKED);
+      return;
+    }
+
     room.rematchAccepted.push(playerId);
     await room.save();
 
@@ -129,6 +146,11 @@ const joinRematch = lockedByRoom(async (io, socket, { roomId }) => {
 
     // Already a player? nothing to do.
     if (hasPlayer(room, userId)) return;
+
+    if ((await blockedByHost(room)).has(userId)) {
+      socket.emit("rematchError", HOST_BLOCKED);
+      return;
+    }
 
     // Capacity guard — mirrors the joinRoom cap (socket.io.js).
     if (room.players.length >= maxPlayersFor(room)) {
@@ -199,12 +221,7 @@ const beginRematch = lockedByRoom(async (io, socket, { roomId }) => {
     // In quick play, only the player who started rematch (first in acceptedIds) can begin
     if (room.isQuickPlay && room.rematchAccepted[0] !== socket.playerId) return;
 
-    const connectedIds = getConnectedPlayerIds(io, roomId);
-
-    // Filter to accepted AND connected players
-    const eligibleIds = room.rematchAccepted.filter((id) =>
-      connectedIds.has(id),
-    );
+    const eligibleIds = await getEligibleIds(io, room);
 
     if (!hasEnoughPlayers(room, eligibleIds.length)) {
       socket.emit("rematchError", { message: "عدد اللاعبين غير كافي" });
@@ -248,10 +265,7 @@ const rematchTimeout = async (io, roomId) => {
       return;
     }
 
-    const connectedIds = getConnectedPlayerIds(io, roomId);
-    const eligibleIds = room.rematchAccepted.filter((id) =>
-      connectedIds.has(id),
-    );
+    const eligibleIds = await getEligibleIds(io, room);
 
     if (hasEnoughPlayers(room, eligibleIds.length)) {
       // Auto-begin with accepted + connected players
