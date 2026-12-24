@@ -7,6 +7,7 @@ const { validateAction, jenabuCompare } = require("./engine/rules");
 const { roomToState } = require("./engine/adapter");
 const { broadcastRoomsUpdate } = require("./roomsList");
 const { setPhase } = require("./timer.game");
+const { logOf } = require("./gameRecord.game");
 
 exports.startGame = async (io, socket, { roomId, force }) => {
   try {
@@ -81,7 +82,10 @@ exports.al3omdaAction = async (io, socket, { roomId, targetId, playerId }) => {
       playerElemMatch(roomId, playerId),
       {
         $set: { "players.$.playStatus": "done", "players.$.target": targetId },
-        $push: { al3omdaTargets: { player: playerId, target: targetId } },
+        $push: {
+          ...logOf(room, "al3omdaProtect", playerId, targetId),
+          al3omdaTargets: { player: playerId, target: targetId },
+        },
       },
       { new: true },
     );
@@ -107,7 +111,10 @@ exports.ba3atiAction = async (io, socket, { roomId, targetId, playerId }) => {
       playerElemMatch(roomId, playerId),
       {
         $set: { "players.$.playStatus": "done", "players.$.target": targetId },
-        $push: { ba3atiTargets: { player: playerId, target: targetId } },
+        $push: {
+          ...logOf(room, "ba3atiKill", playerId, targetId),
+          ba3atiTargets: { player: playerId, target: targetId },
+        },
       },
       { new: true },
     );
@@ -133,6 +140,7 @@ exports.damazeenAction = async (io, socket, { roomId, targetId, playerId }) => {
       {
         $set: { "players.$.playStatus": "done", "players.$.target": targetId },
         $push: {
+          ...logOf(room, "damazeenKill", playerId, targetId),
           damazeenTargets: { player: playerId, target: targetId },
           damazeenAttackUsedBy: playerId,
         },
@@ -160,7 +168,10 @@ exports.damazeenProtection = async (io, socket, { roomId, playerId }) => {
       playerElemMatch(roomId, playerId),
       {
         $set: { "players.$.playStatus": "done", damazeenProtection: true },
-        $push: { damazeenProtectUsedBy: playerId },
+        $push: {
+          ...logOf(room, "damazeenProtect", playerId),
+          damazeenProtectUsedBy: playerId,
+        },
       },
       { new: true },
     );
@@ -190,7 +201,10 @@ exports.sitAlwada3Action = async (
       playerElemMatch(roomId, playerId),
       {
         $set: { "players.$.playStatus": "done", "players.$.target": targetId },
-        $push: { sitAlwada3Targets: { player: playerId, target: targetId } },
+        $push: {
+          ...logOf(room, "kashifReveal", playerId, targetId),
+          sitAlwada3Targets: { player: playerId, target: targetId },
+        },
       },
       { new: true },
     );
@@ -226,7 +240,10 @@ exports.abuJanzeerAction = async (
       playerElemMatch(roomId, playerId),
       {
         $set: { "players.$.playStatus": "done", "players.$.target": targetId },
-        $push: { abuJanzeerTargets: { player: playerId, target: targetId } },
+        $push: {
+          ...logOf(room, "abuJanzeerKill", playerId, targetId),
+          abuJanzeerTargets: { player: playerId, target: targetId },
+        },
       },
       { new: true },
     );
@@ -252,6 +269,7 @@ exports.ballahAction = async (io, socket, { roomId, targetId, playerId }) => {
       {
         $set: { "players.$.playStatus": "done", "players.$.target": targetId },
         $push: {
+          ...logOf(room, "ballahKill", playerId, targetId),
           ballahTargets: { player: playerId, target: targetId },
           ballahAttackUsedBy: playerId,
         },
@@ -269,10 +287,15 @@ exports.ballahAction = async (io, socket, { roomId, targetId, playerId }) => {
 };
 exports.skipNightAction = async (io, socket, { roomId, playerId }) => {
   try {
+    const room = await Room.findOne({ roomId }, "roundNumber").lean();
+    if (!room) return;
     // Atomically mark player as done
     const updated = await Room.findOneAndUpdate(
       playerElemMatch(roomId, playerId),
-      { $set: { "players.$.playStatus": "done" } },
+      {
+        $set: { "players.$.playStatus": "done" },
+        $push: logOf(room, "skip", playerId),
+      },
       { new: true },
     );
     if (!updated) return;
@@ -300,7 +323,10 @@ exports.ba3atiKabeerAction = async (
       playerElemMatch(roomId, playerId),
       {
         $set: { "players.$.playStatus": "done", "players.$.target": targetId },
-        $push: { ba3atiKabeerTargets: { player: playerId, target: targetId } },
+        $push: {
+          ...logOf(room, "kabeerKill", playerId, targetId),
+          ba3atiKabeerTargets: { player: playerId, target: targetId },
+        },
       },
       { new: true },
     );
@@ -330,6 +356,7 @@ exports.ba3atiKabeerConvert = async (
       {
         $set: { "players.$.playStatus": "done", "players.$.target": targetId },
         $push: {
+          ...logOf(room, "kabeerConvert", playerId, targetId),
           ba3atiKabeerConvertTargets: { player: playerId, target: targetId },
           ba3atiKabeerConvertUsedBy: playerId,
         },
@@ -374,6 +401,7 @@ exports.jenabuAction = async (
       {
         $set: { "players.$.playStatus": "done" },
         $push: {
+          ...logOf(room, "jenabuCompare", playerId, target1Id, target2Id),
           jenabuTargets: {
             player: playerId,
             target1: target1Id,
@@ -418,6 +446,7 @@ exports.wadAlzalatAction = async (
       {
         $set: { "players.$.playStatus": "done", "players.$.target": targetId },
         $push: {
+          ...logOf(room, "wadAlzalatSplash", playerId, targetId),
           wadAlzalatTargets: { player: playerId, target: targetId },
           wadAlzalatUsedBy: playerId,
         },

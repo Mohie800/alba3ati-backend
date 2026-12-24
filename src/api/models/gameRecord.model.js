@@ -25,6 +25,18 @@ const gameRecordSchema = new mongoose.Schema({
       leftMidGame: { type: Boolean, default: false },
     },
   ],
+  // Accepted night actions in order (engine action types; hella: hellaKill, hellaShield, hellaKillBlocked).
+  actions: [
+    {
+      _id: false,
+      round: Number,
+      type: { type: String },
+      player: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
+      target: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
+      target2: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
+      at: Date,
+    },
+  ],
 });
 
 gameRecordSchema.index({ roomId: 1, gameNumber: 1 }, { unique: true });

@@ -5,10 +5,16 @@ const { pidOf } = require("./roomUtils");
 // Call right after dealing roles, before the save: remembers the deal for the game's record.
 function markDealt(room, distribution = null) {
   room.deal = { by: room.host, at: new Date(), distribution: distribution || undefined };
+  room.actionLog = [];
   room.players.forEach((p) => {
     p.dealtRoleId = p.roleId;
   });
 }
+
+// $push fragment for an accepted action; goes in the same update that marks the player done.
+const logOf = (room, type, player, target, target2) => ({
+  actionLog: { round: room.roundNumber, type, player, target, target2, at: new Date() },
+});
 
 // Never throws: a failed record must not stop the game from ending.
 async function recordGame(room, result, endedAt) {
@@ -38,6 +44,9 @@ async function recordGame(room, result, endedAt) {
           kills: p.kills || 0,
           leftMidGame: !!p.leftMidGame,
         })),
+      actions: (room.actionLog || []).map(({ round, type, player, target, target2, at }) => ({
+        round, type, player, target, target2, at,
+      })),
     });
   } catch (error) {
     console.error(`[gameRecord] ${room.roomId} #${room.gamesCompleted}:`, error);
@@ -48,9 +57,23 @@ async function recordGame(room, result, endedAt) {
 function forgetPlayer(userId) {
   return GameRecord.updateMany(
     { "players.user": userId },
-    { $set: { "players.$[p].user": null } },
-    { arrayFilters: [{ "p.user": userId }] },
+    {
+      $set: {
+        "players.$[p].user": null,
+        "actions.$[a].player": null,
+        "actions.$[b].target": null,
+        "actions.$[c].target2": null,
+      },
+    },
+    {
+      arrayFilters: [
+        { "p.user": userId },
+        { "a.player": userId },
+        { "b.target": userId },
+        { "c.target2": userId },
+      ],
+    },
   );
 }
 
-module.exports = { markDealt, recordGame, forgetPlayer };
+module.exports = { markDealt, logOf, recordGame, forgetPlayer };

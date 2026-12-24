@@ -3,7 +3,7 @@ const assert = require("node:assert");
 const { validateDistribution } = require("../api/game/engine/rules");
 const { calculateRandomDistribution } = require("../utils/randomDistribution");
 const Room = require("../api/models/room.model");
-const { markDealt } = require("../api/game/gameRecord.game");
+const { markDealt, logOf } = require("../api/game/gameRecord.game");
 
 test("every random distribution passes the team check", () => {
   const keys = ["damazeen", "sitAlwada3", "abuJanzeer", "ballah", "ba3atiKabeer", "wadAlzalat"];
@@ -21,6 +21,7 @@ test("room payloads never carry the deal", () => {
   markDealt(room, { 1: 1, 2: 4 });
   assert.equal(room.players[0].dealtRoleId, "7");
   assert.equal(room.deal.distribution.get("2"), 4);
+  room.actionLog.push(logOf(room, "kabeerKill", "a", "b").actionLog);
   const json = JSON.stringify(room);
-  assert.ok(!json.includes("dealtRoleId") && !json.includes('"deal"'), json);
+  assert.ok(!json.includes("dealtRoleId") && !json.includes('"deal"') && !json.includes("actionLog"), json);
 });

@@ -7,6 +7,7 @@ const { decideWinner, isBa3atiTeam } = require("../engine/rules");
 const H = require("./shared");
 const R = require("./rules.game");
 const phases = require("./phases.game");
+const { logOf } = require("../gameRecord.game");
 
 const replyOf = (ack) => (typeof ack === "function" ? ack : () => {});
 const finishGame = (io, room, win) => require("../results.game").finishGame(io, room, win);
@@ -41,6 +42,7 @@ function kill(io, sim, who, msg, ack) {
     const shields = room.hella.shields || [];
     if (shields.includes(check.victim.userId)) {
       room.hella.shields = shields.filter((id) => id !== check.victim.userId);
+      room.actionLog.push(logOf(room, "hellaKillBlocked", who.userId, check.victim.userId).actionLog);
       await room.save();
       sim.applyShieldBlock(check.killer, check.victim);
       return reply({ ok: false, reason: "shielded", readyAt: check.killer.killReadyAt });
@@ -50,6 +52,7 @@ function kill(io, sim, who, msg, ack) {
     const y = Math.round(check.victim.y);
     victim.status = "dead";
     killer.kills = (killer.kills || 0) + 1;
+    room.actionLog.push(logOf(room, "hellaKill", who.userId, check.victim.userId).actionLog);
     room.hella.bodies.push({ player: check.victim.userId, x, y, zone: H.zoneAt(sim.level, x, y), at: new Date() });
 
     const win = decideWinner(room.players.filter((p) => p.player && p.status === "alive"), { parity: true });
@@ -103,6 +106,7 @@ function shield(_io, sim, who, msg, ack) {
     if (!omda || omda.roleId !== R.OMDA || !aliveIn(room, check.target.userId)) return reply({ ok: false, reason: "not_allowed" });
     if ((room.hella.shieldUsedBy || []).includes(who.userId)) return reply({ ok: false, reason: "used" });
     room.hella.shieldUsedBy.push(who.userId);
+    room.actionLog.push(logOf(room, "hellaShield", who.userId, check.target.userId).actionLog);
     if (!room.hella.shields.includes(check.target.userId)) room.hella.shields.push(check.target.userId);
     await room.save();
     sim.applyShield(check.omda, check.target);

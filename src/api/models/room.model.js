@@ -69,6 +69,10 @@ const RoomSchema = new mongoose.Schema(
       at: { type: Date },
       distribution: { type: Map, of: Number },
     },
+    // Every accepted night action of the running game; secret, for the game record.
+    actionLog: [
+      { _id: false, round: Number, type: { type: String }, player: String, target: String, target2: String, at: Date },
+    ],
     // Rematches reuse this document; these keep what earlier games in the room did
     gamesCompleted: { type: Number, default: 0 },
     gameHistory: [
@@ -142,6 +146,7 @@ RoomSchema.set("toJSON", {
     if (Array.isArray(ret.players)) ret.players = ret.players.filter((p) => p.player);
     (ret.players || []).forEach((p) => delete p.dealtRoleId);
     delete ret.deal;
+    delete ret.actionLog;
     if (ret.hella) {
       const { chores, bodies, shields, shieldUsedBy, ...pub } = ret.hella;
       const real = (chores || []).filter((c) => !c.fake);

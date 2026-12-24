@@ -283,6 +283,7 @@ const resetRoomForRematch = (room) => {
   room.roleDeclarations = new Map();
   room.gameResult = null;
   room.deal = undefined;
+  room.actionLog = [];
   room.roundNumber = 1;
   room.votes = [];
   room.rematchAccepted = [];
