@@ -97,3 +97,59 @@ test("counts Damazeen who went for the Ba3ati on night 1", () => {
   });
   assert.deepEqual(F.firstNightHits(g), { hits: 2, attacks: 3 });
 });
+
+const seven = ["a", "b", "c", "d", "e", "f", "g"];
+const H7 = ["1", "10", "10", "10", "10", "10", "8"];
+const hella = (roomId, x = {}) => game(roomId, seven, H7, { mode: "hella", rounds: 2, endedBy: "vote", ...x });
+const long = (roomId) => hella(roomId, { rounds: 4 });
+
+test("الحلة: a first-night win is one before the second walk", () => {
+  assert.ok(F.firstNightWin(hella("r")));
+  assert.ok(F.firstNightWin(hella("r", { rounds: 1, endedBy: "chores" })));
+  assert.ok(F.firstNightWin(hella("r", { endedBy: null })), "records from before endedBy");
+  assert.ok(!F.firstNightWin(hella("r", { endedBy: "chores" })));
+  assert.ok(!F.firstNightWin(hella("r", { endedBy: null, actions: [{ round: 2, type: "hellaKill" }] })));
+  assert.ok(!F.firstNightWin(hella("r", { result: "1" })));
+  assert.ok(!F.firstNightWin(long("r")));
+});
+
+test("الحلة: seven first-night wins within ten games in one room", () => {
+  const n = (k, room = "r") => Array.from({ length: k }, () => hella(room));
+  assert.equal(F.findHellaRooms(n(6)).length, 0);
+  assert.equal(F.findHellaRooms(n(7))[0].items.length, 7);
+  assert.equal(F.findHellaRooms([...n(4, "r1"), ...n(4, "r2")]).length, 0, "rooms aren't mixed");
+  const three = () => [long("r"), long("r"), long("r")];
+  const [room] = F.findHellaRooms([...n(4), ...three(), ...n(3)]);
+  assert.deepEqual([room.items.length, room.played.length, room.firstNight], [7, 10, 7]);
+  assert.equal(F.findHellaRooms([...n(4), ...three(), long("r"), ...n(3)]).length, 0);
+});
+
+test("a shared phone is flagged in any mode, and only against its own accounts", () => {
+  const share = (g) => ((g.players[0].phone = g.players[1].phone = 1), g);
+  for (const g of [share(game("r", five, normal, { rounds: 3 })), share(game("r", five, normal, { isQuickPlay: true }))])
+    assert.equal(F.findGroups([g])[0][0].reason, "samePhone");
+  const [room] = F.findHellaRooms([share(long("r"))]);
+  assert.equal(room.items[0].reason, "samePhone");
+  assert.deepEqual([...F.countFlagged([room.items]).keys()], ["a", "b"]);
+});
+
+test("first vote and Ba3ati record", () => {
+  const vote = (player, target, round = 1) => ({ round, type: "vote", player, target });
+  const g = hella("r", { actions: [vote("a", "a"), vote("b", "a"), vote("c", "b"), vote("d", "a", 2)] });
+  assert.deepEqual(F.firstVote(g), { votes: 3, hits: 2, self: 1 });
+  assert.deepEqual(F.ba3atiRecord([g, hella("r", { result: "1" })]), [{ id: "a", games: 2, wins: 1 }]);
+});
+
+test("players are matched by the phone they sat down from", () => {
+  const { rememberPhone, sharedPhones } = require("../api/game/seatPhones");
+  const on = (deviceId) => ({ handshake: { auth: { deviceId } } });
+  rememberPhone("a", on("X1"));
+  rememberPhone("b", on(" x1 "));
+  rememberPhone("c", on("Y"));
+  rememberPhone("d", on(""));
+  rememberPhone("e", on(undefined));
+  assert.deepEqual([...sharedPhones(["a", "b", "c", "d", "e"])], [["a", 1], ["b", 1]]);
+  assert.equal(sharedPhones(["a", "c", "d", "e"]).size, 0);
+  rememberPhone("b", on("Z"));
+  assert.equal(sharedPhones(["a", "b"]).size, 0, "moved to another phone");
+});

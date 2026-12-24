@@ -5,6 +5,9 @@ const weekly = require("./weeklyLeaderboard.service");
 // Normal-looking first-round wins only count when bunched: this many within this many games in a row.
 const REPEAT_MIN = 3;
 const REPEAT_WINDOW = 5;
+// الحلة: small games are honestly won on the first night about 60% of the time, so this takes many rematches.
+const HELLA_MIN = 7;
+const HELLA_WINDOW = 10;
 const BA3ATI = ["1", "7"];
 
 const idOf = (x) => (x ? String(x) : null);
@@ -22,6 +25,16 @@ function classify(game) {
   return damazeen >= 2 && damazeen * 2 >= n ? "sacrifice" : "quick";
 }
 
+// Village win before the second night. The vote that ends night 1 already moves the round to 2.
+function firstNightWin(game) {
+  if (game.mode !== "hella" || game.result !== "2") return false;
+  if (game.rounds <= 1) return true;
+  if (game.rounds > 2 || (game.endedBy && game.endedBy !== "vote")) return false;
+  return !(game.actions || []).some((a) => a.round > 1);
+}
+
+const onSharedPhone = (game) => game.players.filter((p) => p.phone);
+
 const userIds = (game) => game.players.map((p) => idOf(p.user)).filter(Boolean);
 
 // Same room, or at least half of the smaller game's players in common.
@@ -34,11 +47,11 @@ function sameGroup(a, b) {
 }
 
 // marks: one boolean per game in order. True where the game sits in a bunched window.
-function bunched(marks) {
+function bunched(marks, min = REPEAT_MIN, size = REPEAT_WINDOW) {
   const out = marks.map(() => false);
   marks.forEach((_, start) => {
-    const window = marks.slice(start, start + REPEAT_WINDOW);
-    if (window.filter(Boolean).length < REPEAT_MIN) return;
+    const window = marks.slice(start, start + size);
+    if (window.filter(Boolean).length < min) return;
     window.forEach((m, i) => {
       if (m) out[start + i] = true;
     });
@@ -58,7 +71,8 @@ function keepFlagged(items, records) {
 function findGroups(records) {
   let groups = [];
   for (const game of records) {
-    const reason = classify(game);
+    let reason = classify(game);
+    if ((!reason || reason === "quick") && onSharedPhone(game).length) reason = "samePhone";
     if (!reason) continue;
     const item = { game, reason };
     const joined = groups.filter((g) => g.some((x) => sameGroup(x.game, game)));
@@ -72,14 +86,61 @@ function findGroups(records) {
     .sort((a, b) => b.length - a.length || b.at(-1).game.endedAt - a.at(-1).game.endedAt);
 }
 
+// Pure: الحلة records (oldest first) in, one entry per room with flagged games out.
+function findHellaRooms(records) {
+  const rooms = new Map();
+  for (const g of records) rooms.set(g.roomId, [...(rooms.get(g.roomId) || []), g]);
+  return [...rooms.values()]
+    .map((played) => {
+      const wins = played.map(firstNightWin);
+      const hot = bunched(wins, HELLA_MIN, HELLA_WINDOW);
+      const items = played
+        .map((game, i) => ({
+          game,
+          reason: hot[i] ? "firstNight" : onSharedPhone(game).length ? "samePhone" : null,
+        }))
+        .filter((x) => x.reason);
+      return { played, firstNight: wins.filter(Boolean).length, items };
+    })
+    .filter((r) => r.items.length)
+    .sort((a, b) => b.items.length - a.items.length || b.played.at(-1).endedAt - a.played.at(-1).endedAt);
+}
+
+// How each player did as Ba3ati over these games, most games first.
+function ba3atiRecord(games) {
+  const by = new Map();
+  for (const g of games)
+    for (const p of g.players) {
+      if (!p.user || !BA3ATI.includes(p.dealtRoleId)) continue;
+      const r = by.get(idOf(p.user)) || { games: 0, wins: 0 };
+      r.games++;
+      if (p.outcome === "win") r.wins++;
+      by.set(idOf(p.user), r);
+    }
+  return [...by].map(([id, r]) => ({ id, ...r })).sort((a, b) => b.games - a.games);
+}
+
+// The first round's votes: how many hit a Ba3ati, and Ba3ati who voted for themselves.
+function firstVote(game) {
+  const ba3ati = new Set(
+    game.players.filter((p) => BA3ATI.includes(p.dealtRoleId)).map((p) => idOf(p.user)),
+  );
+  const votes = (game.actions || []).filter((a) => a.round === 1 && a.type === "vote");
+  return {
+    votes: votes.length,
+    hits: votes.filter((a) => ba3ati.has(idOf(a.target))).length,
+    self: votes.filter((a) => a.player && ba3ati.has(idOf(a.player)) && idOf(a.player) === idOf(a.target)).length,
+  };
+}
+
 const farmedWin = (p) => p.outcome === "win" && !p.leftMidGame;
 
-// userId -> { wins, games } played in flagged games
+// userId -> { wins, games } played in flagged games. A shared phone only counts against its own accounts.
 function countFlagged(groups) {
   const totals = new Map();
-  for (const { game } of groups.flat())
+  for (const { game, reason } of groups.flat())
     for (const p of game.players) {
-      if (!p.user) continue;
+      if (!p.user || (reason === "samePhone" && !p.phone)) continue;
       const t = totals.get(idOf(p.user)) || { wins: 0, games: 0 };
       t.games++;
       if (farmedWin(p)) t.wins++;
@@ -131,8 +192,6 @@ async function weekReport(week) {
   const [records, scores, first] = await Promise.all([
     GameRecord.find({
       endedAt: { $gte: startsAt, $lt: endsAt },
-      mode: "classic",
-      isQuickPlay: false,
     })
       .sort({ endedAt: 1 })
       .lean(),
@@ -140,17 +199,51 @@ async function weekReport(week) {
     GameRecord.findOne().sort({ endedAt: 1 }).select("endedAt").lean(),
   ]);
 
-  const groups = findGroups(records);
-  const players = comparePlayers(scores, countFlagged(groups));
+  const groups = findGroups(records.filter((r) => r.mode !== "hella"));
+  const hellaRooms = findHellaRooms(records.filter((r) => r.mode === "hella"));
+  const flagged = [...groups, ...hellaRooms.map((r) => r.items)];
+  const players = comparePlayers(scores, countFlagged(flagged));
 
   const ids = new Set(players.map((p) => p.id));
-  for (const { game } of groups.flat()) {
+  for (const r of hellaRooms) r.played.forEach((g) => userIds(g).forEach((id) => ids.add(id)));
+  for (const { game } of flagged.flat()) {
     userIds(game).forEach((id) => ids.add(id));
     if (game.dealtBy) ids.add(game.dealtBy);
   }
   const users = await User.find({ _id: { $in: [...ids] } }).select("name").lean();
   const byId = new Map(users.map((u) => [idOf(u._id), { _id: idOf(u._id), name: u.name }]));
   const user = (id) => byId.get(idOf(id)) || null;
+
+  const showGame = ({ game, reason }) => ({
+    _id: idOf(game._id),
+    roomId: game.roomId,
+    gameNumber: game.gameNumber,
+    reason,
+    result: game.result,
+    rounds: game.rounds,
+    endedBy: game.endedBy || null,
+    endedAt: game.endedAt,
+    seconds: game.startedAt ? Math.round((game.endedAt - game.startedAt) / 1000) : null,
+    dealtBy: user(game.dealtBy),
+    firstNight: firstNightHits(game),
+    firstVote: firstVote(game),
+    players: game.players.map((p) => ({
+      user: user(p.user),
+      roleId: p.dealtRoleId || p.roleId,
+      outcome: p.outcome,
+      status: p.status,
+      leftMidGame: p.leftMidGame,
+      phone: p.phone || null,
+    })),
+    actions: (game.actions || []).map((a) => ({
+      round: a.round,
+      type: a.type,
+      player: user(a.player),
+      target: user(a.target),
+      target2: user(a.target2),
+      at: a.at,
+    })),
+  });
 
   return {
     week,
@@ -161,35 +254,28 @@ async function weekReport(week) {
     players: players.map(({ id, ...p }) => ({ ...p, _id: id, user: user(id) })),
     groups: groups.map((g) => ({
       _id: idOf(g[0].game._id),
-      games: g.map(({ game, reason }) => ({
-        _id: idOf(game._id),
-        roomId: game.roomId,
-        gameNumber: game.gameNumber,
-        reason,
-        result: game.result,
-        rounds: game.rounds,
-        endedAt: game.endedAt,
-        seconds: game.startedAt ? Math.round((game.endedAt - game.startedAt) / 1000) : null,
-        dealtBy: user(game.dealtBy),
-        firstNight: firstNightHits(game),
-        players: game.players.map((p) => ({
-          user: user(p.user),
-          roleId: p.dealtRoleId || p.roleId,
-          outcome: p.outcome,
-          status: p.status,
-          leftMidGame: p.leftMidGame,
-        })),
-        actions: (game.actions || []).map((a) => ({
-          round: a.round,
-          type: a.type,
-          player: user(a.player),
-          target: user(a.target),
-          target2: user(a.target2),
-          at: a.at,
-        })),
-      })),
+      games: g.map(showGame),
+    })),
+    hellaRooms: hellaRooms.map((r) => ({
+      _id: r.items[0].game.roomId,
+      played: r.played.length,
+      firstNight: r.firstNight,
+      ba3ati: ba3atiRecord(r.played).map(({ id, ...x }) => ({ user: user(id), ...x })),
+      games: r.items.map(showGame),
     })),
   };
 }
 
-module.exports = { classify, bunched, findGroups, countFlagged, comparePlayers, firstNightHits, weekReport };
+module.exports = {
+  classify,
+  bunched,
+  findGroups,
+  firstNightWin,
+  findHellaRooms,
+  ba3atiRecord,
+  firstVote,
+  countFlagged,
+  comparePlayers,
+  firstNightHits,
+  weekReport,
+};

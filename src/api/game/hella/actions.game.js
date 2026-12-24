@@ -10,7 +10,7 @@ const phases = require("./phases.game");
 const { logOf } = require("../gameRecord.game");
 
 const replyOf = (ack) => (typeof ack === "function" ? ack : () => {});
-const finishGame = (io, room, win) => require("../results.game").finishGame(io, room, win);
+const finishGame = (io, room, win, endedBy) => require("../results.game").finishGame(io, room, win, endedBy);
 
 async function loadWalking(roomId) {
   const room = await Room.findOne({ roomId }).populate(PLAYER_POPULATE);
@@ -58,7 +58,7 @@ function kill(io, sim, who, msg, ack) {
     const win = decideWinner(room.players.filter((p) => p.player && p.status === "alive"), { parity: true });
     if (win) {
       sim.applyKill(check.killer, check.victim);
-      await finishGame(io, room, win);
+      await finishGame(io, room, win, "kill");
       return reply({ ok: true, win });
     }
     await room.save();
@@ -152,7 +152,7 @@ function longDone(io, sim, who, id, reply) {
     const progress = R.choreProgress(room.hella.chores);
     if (next.done && !chore.fake && R.choresComplete(room.hella.chores)) {
       sim.markLongStep(who.userId, id, next);
-      await finishGame(io, room, "2");
+      await finishGame(io, room, "2", "chores");
       return reply({ ok: true, ...next, progress, win: "2" });
     }
     await room.save();
@@ -177,7 +177,7 @@ function choreDone(io, sim, who, msg, ack) {
     const progress = R.choreProgress(room.hella.chores);
     if (!chore.fake && R.choresComplete(room.hella.chores)) {
       sim.markChoreDone(who.userId, station);
-      await finishGame(io, room, "2");
+      await finishGame(io, room, "2", "chores");
       return reply({ ok: true, progress, win: "2" });
     }
     await room.save();

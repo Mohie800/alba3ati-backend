@@ -1,5 +1,6 @@
 const Room = require("../models/room.model");
 const presence = require("../services/presence.service");
+const { rememberPhone } = require("./seatPhones");
 
 const socketsIn = (io, roomId) => {
   const ids = io.sockets.adapter.rooms.get(roomId);
@@ -35,6 +36,7 @@ const seatSocket = async (io, socket, roomId, playerId, { spectator = false } = 
   socket.isSpectator = spectator;
   presence.attachSocket(socket, playerId);
   if (!spectator) {
+    rememberPhone(playerId, socket);
     await Room.updateOne(
       { roomId },
       { $set: { activePlayers: getPlayerSocketCount(io, roomId) } },

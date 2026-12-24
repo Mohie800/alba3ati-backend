@@ -1,6 +1,7 @@
 const GameRecord = require("../models/gameRecord.model");
 const { didPlayerWin } = require("./statsUpdate.game");
 const { pidOf } = require("./roomUtils");
+const { sharedPhones } = require("./seatPhones");
 
 // Call right after dealing roles, before the save: remembers the deal for the game's record.
 function markDealt(room, distribution = null) {
@@ -17,9 +18,10 @@ const logOf = (room, type, player, target, target2) => ({
 });
 
 // Never throws: a failed record must not stop the game from ending.
-async function recordGame(room, result, endedAt) {
+async function recordGame(room, result, endedAt, endedBy = null) {
   try {
     const deal = room.deal || {};
+    const phones = sharedPhones(room.players.map(pidOf).filter(Boolean));
     const isNew = !!deal.at; // false for games dealt before records existed
     await GameRecord.create({
       roomId: room.roomId,
@@ -31,6 +33,7 @@ async function recordGame(room, result, endedAt) {
       distribution: deal.distribution,
       result,
       rounds: room.roundNumber,
+      endedBy,
       startedAt: deal.at || null,
       endedAt,
       players: room.players
@@ -43,6 +46,7 @@ async function recordGame(room, result, endedAt) {
           status: p.status,
           kills: p.kills || 0,
           leftMidGame: !!p.leftMidGame,
+          phone: phones.get(pidOf(p)),
         })),
       actions: (room.actionLog || []).map(({ round, type, player, target, target2, at }) => ({
         round, type, player, target, target2, at,

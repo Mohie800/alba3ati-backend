@@ -2,6 +2,7 @@ const Room = require("../models/room.model");
 const { claculateVoteResult } = require("./claculateVoteResult.game");
 const { withRoomLock } = require("./roomLock");
 const { PLAYER_POPULATE, findPlayer } = require("./roomUtils");
+const { logOf } = require("./gameRecord.game");
 
 // Matches only an alive voter who hasn't voted yet, during the voting phase.
 const voterFilter = (roomId, playerId) => ({
@@ -28,7 +29,7 @@ exports.voteSubmit = (io, socket, { roomId, targetId, playerId } = {}) => {
   if (!roomId || !targetId || !playerId) return;
   return withRoomLock(roomId, async () => {
     try {
-      const room = await Room.findOne({ roomId }, "players status gamePhase");
+      const room = await Room.findOne({ roomId }, "players status gamePhase roundNumber");
       if (!room || room.status !== "playing" || room.gamePhase !== "voting") return;
       const target = findPlayer(room, targetId);
       if (!target || target.status !== "alive") return;
@@ -37,7 +38,7 @@ exports.voteSubmit = (io, socket, { roomId, targetId, playerId } = {}) => {
         voterFilter(roomId, playerId),
         {
           $set: { "players.$.playStatus": "done" },
-          $push: { votes: String(targetId) },
+          $push: { votes: String(targetId), ...logOf(room, "vote", playerId, String(targetId)) },
         },
         { new: true },
       );
@@ -53,9 +54,11 @@ exports.voteSkip = (io, socket, { roomId, playerId } = {}) => {
   if (!roomId || !playerId) return;
   return withRoomLock(roomId, async () => {
     try {
+      const room = await Room.findOne({ roomId }, "roundNumber").lean();
+      if (!room) return;
       const updated = await Room.findOneAndUpdate(
         voterFilter(roomId, playerId),
-        { $set: { "players.$.playStatus": "done" } },
+        { $set: { "players.$.playStatus": "done" }, $push: logOf(room, "voteSkip", playerId) },
         { new: true },
       );
       if (!updated) return;

@@ -17,7 +17,7 @@ const startVotingPhase = async (io, roomId) => {
 };
 
 // Ends the game with `win` in one save. Room populated, under the room lock.
-const finishGame = async (io, room, win) => {
+const finishGame = async (io, room, win, endedBy) => {
   const roomId = room.roomId;
   cancelTimer(roomId);
   setPhase(room, "gameOver");
@@ -32,7 +32,7 @@ const finishGame = async (io, room, win) => {
   });
   if (room.gameHistory.length > 50) room.gameHistory.splice(0, room.gameHistory.length - 50);
   await room.save();
-  await recordGame(room, win, endedAt);
+  await recordGame(room, win, endedAt, endedBy);
   const coinRewards = await updatePlayerStats(room, win);
   recordGameEnd(room, win);
   io.to(roomId).emit("gameOver", { room, win, coinRewards });
@@ -57,7 +57,7 @@ const nightResults = async (io, roomId, voted) => {
     const win = decideWinner(alivePlayers, { parity: room.mode === "hella" });
 
     if (win) {
-      await finishGame(io, room, win);
+      await finishGame(io, room, win, voted ? "vote" : "night");
       return false;
     }
 

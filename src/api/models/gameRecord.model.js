@@ -11,6 +11,7 @@ const gameRecordSchema = new mongoose.Schema({
   distribution: { type: Map, of: Number, default: undefined }, // roleId -> count the host asked for
   result: { type: String, required: true },
   rounds: { type: Number, default: 1 },
+  endedBy: { type: String, default: null }, // vote | night | kill | chores | left
   startedAt: { type: Date, default: null },
   endedAt: { type: Date, required: true },
   players: [
@@ -23,9 +24,11 @@ const gameRecordSchema = new mongoose.Schema({
       status: { type: String, enum: ["alive", "dead"] },
       kills: { type: Number, default: 0 },
       leftMidGame: { type: Boolean, default: false },
+      phone: { type: Number }, // same number = same phone; unset when not shared
     },
   ],
-  // Accepted night actions in order (engine action types; hella: hellaKill, hellaShield, hellaKillBlocked).
+  // Accepted actions in order: engine action types, vote, voteSkip and
+  // hellaKill, hellaShield, hellaKillBlocked, hellaBody, hellaDrum.
   actions: [
     {
       _id: false,

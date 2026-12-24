@@ -9,7 +9,7 @@ const { decideWinner } = require("../engine/rules");
 const { broadcastRoomsUpdate } = require("../roomsList");
 const R = require("./rules.game");
 const { sims } = require("./sim.game");
-const { markDealt } = require("../gameRecord.game");
+const { markDealt, logOf } = require("../gameRecord.game");
 const { currentPackVersion, levelFor } = require("./level.game");
 
 const DEV_HOST = "69c9ab1a6631e3885a13ed49";
@@ -52,7 +52,7 @@ function matchInfo(room) {
 const emitPhase = (io, room) =>
   io.to(room.roomId).emit("hellaPhase", { phase: room.gamePhase, room, endsAt: endsAtOf(room) });
 
-const finishGame = (io, room, win) => require("../results.game").finishGame(io, room, win);
+const finishGame = (io, room, win, endedBy) => require("../results.game").finishGame(io, room, win, endedBy);
 
 /** Main-namespace startGame for a hella room (not under the lock when called). */
 const startHellaGame = (io, socket, roomId, force = false) =>
@@ -137,6 +137,7 @@ async function startMeeting(io, room, { reason, by = null, found = null }) {
     victims: bodies.map((b) => b.player),
   };
   room.hella.bodies = [];
+  if (by) room.actionLog.push(logOf(room, found ? "hellaBody" : "hellaDrum", by, found || undefined).actionLog);
   setPhase(room, "meeting", R.MEETING_TIME);
   await room.save();
   emitPhase(io, room);
@@ -169,7 +170,7 @@ async function afterLeave(io, room) {
   const win = decideWinner(room.players.filter((p) => p.player && p.status === "alive"), { parity: true });
   if (win) {
     await room.populate(PLAYER_POPULATE);
-    await finishGame(io, room, win);
+    await finishGame(io, room, win, "left");
   }
 }
 
