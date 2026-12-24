@@ -171,6 +171,7 @@ router.get("/referrals", adminAuth, referralController.adminList);
 
 // Weekly leaderboard (admin)
 router.get("/weekly-leaderboard", adminAuth, leaderboardController.adminWeekly);
+router.get("/suspicious-games", adminAuth, require("../controllers/farming.controller").adminSuspicious);
 
 // Player Coins (admin)
 router.get("/players/:id/coins", adminAuth, shopAdminController.getPlayerCoins);

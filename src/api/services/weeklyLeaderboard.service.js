@@ -89,6 +89,10 @@ async function getRanking(week, skip, limit) {
     .lean();
 }
 
+// The whole week in ranking order, users as plain ids
+const getScores = (week) =>
+  WeeklyScore.find({ week, wins: { $gt: 0 } }).sort(RANK_SORT).lean();
+
 // 1-based rank of a player in a week; rank is null until their first win
 async function getPlayerRank(week, userId) {
   const mine = await WeeklyScore.findOne({ week, user: userId }).lean();
@@ -191,6 +195,7 @@ module.exports = {
   rewardAmounts,
   recordWeeklyGame,
   getRanking,
+  getScores,
   getPlayerRank,
   closeFinishedWeek,
   startWeeklyPayouts,
