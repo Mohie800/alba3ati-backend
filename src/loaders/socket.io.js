@@ -82,6 +82,8 @@ const { PLAYER_POPULATE, findPlayer } = require("../api/game/roomUtils");
 const { broadcastRoomsUpdate } = require("../api/game/roomsList");
 const { maybeNotifyGameForming } = require("../api/services/gameFormingPush.service");
 const { seatSocket, takeOverSeat } = require("../api/game/roomMembership");
+const { inRoomQueue } = require("../api/game/roomQueue");
+const { cleanStaleRooms } = require("../api/game/staleRooms");
 
 function isMaintenanceActive(appSettings, userId) {
   if (!appSettings.maintenanceMode) return false;
@@ -188,17 +190,10 @@ module.exports = (server) => {
   setInterval(
     async () => {
       try {
-        const staleThreshold = new Date(Date.now() - 5 * 60 * 1000); // 5 min ago
-        const result = await Room.updateMany(
-          {
-            status: { $in: ["waiting", "playing"] },
-            activePlayers: 0,
-            updatedAt: { $lt: staleThreshold },
-          },
-          { $set: { status: "ended" } },
-        );
-        if (result.modifiedCount > 0) {
-          console.log(`[Cleanup] Ended ${result.modifiedCount} stale rooms`);
+        const { ended, reset } = await cleanStaleRooms(io);
+        if (reset) console.log(`[Cleanup] Found ${reset} open rooms with nobody inside`);
+        if (ended) {
+          console.log(`[Cleanup] Ended ${ended} stale rooms`);
           broadcastRoomsUpdate(io);
         }
       } catch (err) {
@@ -397,185 +392,199 @@ module.exports = (server) => {
 
     // Handle room creation
     // opts.mode comes from apps that pick the mode on the home screen; old apps send only the host.
-    socket.on("createRoom", async (host, opts) => {
-      try {
-        const hostId = socketPlayerId(socket, host);
-        if (!hostId) return;
-        // Check maintenance mode
-        const appSettings = await AppSettings.getSettings();
-        if (isMaintenanceActive(appSettings, hostId)) {
-          socket.emit("maintenanceMode", {
-            message: appSettings.maintenanceMessage,
+    socket.on("createRoom", (host, opts) => {
+      const tap = (socket.createTaps = (socket.createTaps || 0) + 1);
+      return inRoomQueue(socket, async () => {
+        // Several taps waiting: only the last one makes a room.
+        if (!socket.connected || tap !== socket.createTaps) return;
+        try {
+          const hostId = socketPlayerId(socket, host);
+          if (!hostId) return;
+          // Check maintenance mode
+          const appSettings = await AppSettings.getSettings();
+          if (isMaintenanceActive(appSettings, hostId)) {
+            socket.emit("maintenanceMode", {
+              message: appSettings.maintenanceMessage,
+            });
+            return;
+          }
+
+          await leaveCurrentRoom(socket);
+
+          const roomId = getRandomString();
+          const asked = opts && ["classic", "hella"].includes(opts.mode) ? opts.mode : null;
+          // الحلة unless classic was asked for; a host on an app without it gets classic.
+          const hella = asked !== "classic" && config.hellaEnabled && hellaCapable(socket);
+          const room = await Room.create({
+            roomId,
+            host: hostId,
+            players: [{ player: hostId }],
+            mode: hella ? "hella" : "classic",
+            modeLocked: !!asked,
           });
-          return;
+          if (hella) require("../api/game/hella/readiness.game").modeSet(roomId);
+
+          await withRoomLock(roomId, async () => {
+            await room.populate(PLAYER_POPULATE);
+            await seatSocket(io, socket, roomId, hostId);
+
+            // Notify the host
+            socket.emit("roomCreated", { room });
+            io.to(roomId).emit("roomUpdated", { room });
+          });
+        } catch (error) {
+          console.error("Error creating room:", error);
+          socket.emit("error", { message: "Failed to create room" });
         }
-
-        await leaveCurrentRoom(socket);
-
-        const roomId = getRandomString();
-        const asked = opts && ["classic", "hella"].includes(opts.mode) ? opts.mode : null;
-        // الحلة unless classic was asked for; a host on an app without it gets classic.
-        const hella = asked !== "classic" && config.hellaEnabled && hellaCapable(socket);
-        const room = await Room.create({
-          roomId,
-          host: hostId,
-          players: [{ player: hostId }],
-          mode: hella ? "hella" : "classic",
-          modeLocked: !!asked,
-        });
-        if (hella) require("../api/game/hella/readiness.game").modeSet(roomId);
-
-        await withRoomLock(roomId, async () => {
-          await room.populate(PLAYER_POPULATE);
-          await seatSocket(io, socket, roomId, hostId);
-
-          // Notify the host
-          socket.emit("roomCreated", { room });
-          io.to(roomId).emit("roomUpdated", { room });
-        });
-      } catch (error) {
-        console.error("Error creating room:", error);
-        socket.emit("error", { message: "Failed to create room" });
-      }
+      });
     });
 
     //public room
     socket.on("publicRoom", (arg) => publicRoom(io, socket, arg));
     registerMainHandlers(io, socket);
 
-    socket.on("joinRoom", async (payload) => {
-      const { roomId } = payload || {};
-      const player = socketPlayerId(socket, payload && payload.player);
-      if (!roomId || !player) {
-        socket.emit("joinError", { message: "Failed to join room" });
-        return;
-      }
-      try {
-        if (socket.gameRoomId && socket.gameRoomId !== roomId) {
-          await leaveCurrentRoom(socket);
+    socket.on("joinRoom", (payload) =>
+      inRoomQueue(socket, async () => {
+        if (!socket.connected) return;
+        const { roomId } = payload || {};
+        const player = socketPlayerId(socket, payload && payload.player);
+        if (!roomId || !player) {
+          socket.emit("joinError", { message: "Failed to join room" });
+          return;
         }
-        await withRoomLock(roomId, () =>
-          handleJoinRoom(socket, roomId, String(player)),
-        );
-      } catch (error) {
-        console.error("[joinRoom] error:", error);
-        socket.emit("joinError", { message: "Failed to join room" });
-      }
-    });
+        try {
+          if (socket.gameRoomId && socket.gameRoomId !== roomId) {
+            await leaveCurrentRoom(socket);
+          }
+          await withRoomLock(roomId, () =>
+            handleJoinRoom(socket, roomId, String(player)),
+          );
+        } catch (error) {
+          console.error("[joinRoom] error:", error);
+          socket.emit("joinError", { message: "Failed to join room" });
+        }
+      }),
+    );
 
     // Spectate an in-progress room (read-only join)
-    socket.on("spectateRoom", async ({ roomId, userId } = {}) => {
-      try {
-        userId = socketPlayerId(socket, userId);
-        if (!roomId || !userId) {
-          socket.emit("spectateError", { code: "INVALID_REQUEST" });
-          return;
-        }
+    socket.on("spectateRoom", ({ roomId, userId } = {}) =>
+      inRoomQueue(socket, async () => {
+        if (!socket.connected) return;
+        try {
+          userId = socketPlayerId(socket, userId);
+          if (!roomId || !userId) {
+            socket.emit("spectateError", { code: "INVALID_REQUEST" });
+            return;
+          }
 
-        const appSettings = await AppSettings.getSettings();
-        if (isMaintenanceActive(appSettings, userId)) {
-          socket.emit("maintenanceMode", {
-            message: appSettings.maintenanceMessage,
+          const appSettings = await AppSettings.getSettings();
+          if (isMaintenanceActive(appSettings, userId)) {
+            socket.emit("maintenanceMode", {
+              message: appSettings.maintenanceMessage,
+            });
+            return;
+          }
+
+          if (socket.gameRoomId && socket.gameRoomId !== roomId) {
+            await leaveCurrentRoom(socket);
+          }
+
+          await withRoomLock(roomId, async () => {
+            const room = await Room.findOne({ roomId }).populate(PLAYER_POPULATE);
+            if (!room) {
+              socket.emit("spectateError", { code: "ROOM_NOT_FOUND" });
+              return;
+            }
+            if (room.status !== "playing") {
+              socket.emit("spectateError", { code: "ROOM_NOT_PLAYING" });
+              return;
+            }
+            if (room.mode === "hella" && !hellaCapable(socket)) {
+              socket.emit("joinError", { message: "حدّث التطبيق عشان تلعب الحلة" });
+              return;
+            }
+
+            // If user is already a player in this room, never put them in `spectators`.
+            // Tell the client to use the normal joinRoom flow (handles the dead-rejoin
+            // and grace-period reconnect paths).
+            if (findPlayer(room, userId)) {
+              socket.emit("spectateError", { code: "USER_IS_PLAYER" });
+              return;
+            }
+
+            const alreadySpectating = (room.spectators || []).some(
+              (s) => s.user?.toString() === userId,
+            );
+            if (!alreadySpectating && (room.spectators?.length || 0) >= MAX_SPECTATORS) {
+              socket.emit("spectateError", { code: "SPECTATORS_FULL" });
+              return;
+            }
+
+            // Add to spectators only if not already present — $addToSet is unsafe
+            // here because the joinedAt default produces a different subdocument on
+            // each cast, causing duplicates on every rejoin.
+            const updatedRoom =
+              (await Room.findOneAndUpdate(
+                { roomId, "spectators.user": { $ne: userId } },
+                { $push: { spectators: { user: userId } } },
+                { new: true },
+              ).populate(PLAYER_POPULATE)) || room;
+
+            // Spectators count as "online", not "playing", in presence.
+            await seatSocket(io, socket, roomId, userId, { spectator: true });
+
+            socket.emit("spectatorJoined", {
+              room: updatedRoom,
+              gamePhase: updatedRoom.gamePhase || "night",
+              timer: getRemainingTime(roomId),
+              gameResult: updatedRoom.gameResult || null,
+              rematchAccepted: updatedRoom.rematchAccepted || [],
+              rematchTimer: getRematchRemainingTime(roomId),
+              mutedPlayerIds: getMutedPlayers(updatedRoom),
+              declarations: getRoleDeclarations(updatedRoom),
+              skipState: getSkipState(updatedRoom),
+              ...timerPayload(updatedRoom),
+              isSpectator: true,
+            });
+
+            io.to(roomId).emit("spectatorCountChanged", {
+              roomId,
+              count: updatedRoom.spectators?.length || 0,
+            });
           });
-          return;
+        } catch (err) {
+          console.error("[spectateRoom] error:", err);
+          socket.emit("spectateError", { code: "INTERNAL_ERROR" });
         }
-
-        if (socket.gameRoomId && socket.gameRoomId !== roomId) {
-          await leaveCurrentRoom(socket);
-        }
-
-        await withRoomLock(roomId, async () => {
-          const room = await Room.findOne({ roomId }).populate(PLAYER_POPULATE);
-          if (!room) {
-            socket.emit("spectateError", { code: "ROOM_NOT_FOUND" });
-            return;
-          }
-          if (room.status !== "playing") {
-            socket.emit("spectateError", { code: "ROOM_NOT_PLAYING" });
-            return;
-          }
-          if (room.mode === "hella" && !hellaCapable(socket)) {
-            socket.emit("joinError", { message: "حدّث التطبيق عشان تلعب الحلة" });
-            return;
-          }
-
-          // If user is already a player in this room, never put them in `spectators`.
-          // Tell the client to use the normal joinRoom flow (handles the dead-rejoin
-          // and grace-period reconnect paths).
-          if (findPlayer(room, userId)) {
-            socket.emit("spectateError", { code: "USER_IS_PLAYER" });
-            return;
-          }
-
-          const alreadySpectating = (room.spectators || []).some(
-            (s) => s.user?.toString() === userId,
-          );
-          if (!alreadySpectating && (room.spectators?.length || 0) >= MAX_SPECTATORS) {
-            socket.emit("spectateError", { code: "SPECTATORS_FULL" });
-            return;
-          }
-
-          // Add to spectators only if not already present — $addToSet is unsafe
-          // here because the joinedAt default produces a different subdocument on
-          // each cast, causing duplicates on every rejoin.
-          const updatedRoom =
-            (await Room.findOneAndUpdate(
-              { roomId, "spectators.user": { $ne: userId } },
-              { $push: { spectators: { user: userId } } },
-              { new: true },
-            ).populate(PLAYER_POPULATE)) || room;
-
-          // Spectators count as "online", not "playing", in presence.
-          await seatSocket(io, socket, roomId, userId, { spectator: true });
-
-          socket.emit("spectatorJoined", {
-            room: updatedRoom,
-            gamePhase: updatedRoom.gamePhase || "night",
-            timer: getRemainingTime(roomId),
-            gameResult: updatedRoom.gameResult || null,
-            rematchAccepted: updatedRoom.rematchAccepted || [],
-            rematchTimer: getRematchRemainingTime(roomId),
-            mutedPlayerIds: getMutedPlayers(updatedRoom),
-            declarations: getRoleDeclarations(updatedRoom),
-            skipState: getSkipState(updatedRoom),
-            ...timerPayload(updatedRoom),
-            isSpectator: true,
-          });
-
-          io.to(roomId).emit("spectatorCountChanged", {
-            roomId,
-            count: updatedRoom.spectators?.length || 0,
-          });
-        });
-      } catch (err) {
-        console.error("[spectateRoom] error:", err);
-        socket.emit("spectateError", { code: "INTERNAL_ERROR" });
-      }
-    });
+      }),
+    );
 
     // Quick play matchmaking
-    socket.on("quickPlay", async (claimed) => {
-      try {
-        const playerId = socketPlayerId(socket, claimed);
-        if (!playerId) return;
-        const appSettings = await AppSettings.getSettings();
-        if (isMaintenanceActive(appSettings, playerId)) {
-          socket.emit("maintenanceMode", {
-            message: appSettings.maintenanceMessage,
-          });
-          return;
+    socket.on("quickPlay", (claimed) =>
+      inRoomQueue(socket, async () => {
+        if (!socket.connected) return;
+        try {
+          const playerId = socketPlayerId(socket, claimed);
+          if (!playerId) return;
+          const appSettings = await AppSettings.getSettings();
+          if (isMaintenanceActive(appSettings, playerId)) {
+            socket.emit("maintenanceMode", {
+              message: appSettings.maintenanceMessage,
+            });
+            return;
+          }
+          presenceService.attachSocket(socket, playerId);
+          // A repeated tap while already in the open lobby keeps the seat.
+          if (socket.gameRoomId && socket.gameRoomId !== getActiveQuickPlayRoomId()) {
+            await leaveCurrentRoom(socket);
+          }
+          await findOrCreateQuickPlayRoom(io, socket, playerId);
+        } catch (error) {
+          console.error("[QuickPlay] Error:", error);
+          socket.emit("joinError", { message: "Failed to join quick play" });
         }
-        presenceService.attachSocket(socket, playerId);
-        // A repeated tap while already in the open lobby keeps the seat.
-        if (socket.gameRoomId && socket.gameRoomId !== getActiveQuickPlayRoomId()) {
-          await leaveCurrentRoom(socket);
-        }
-        await findOrCreateQuickPlayRoom(io, socket, playerId);
-      } catch (error) {
-        console.error("[QuickPlay] Error:", error);
-        socket.emit("joinError", { message: "Failed to join quick play" });
-      }
-    });
+      }),
+    );
 
     // Invite a friend to your current room
     socket.on("inviteFriend", async ({ friendId, roomId } = {}) => {
@@ -623,74 +632,79 @@ module.exports = (server) => {
 
     socket.on("disconnect", () => {
       console.log("Client disconnected");
-      const playerId = socket.playerId;
-      const roomId = socket.gameRoomId;
-      const wasSpectator = socket.isSpectator;
-      socket.gameRoomId = null;
-      socket.isSpectator = false;
-      presenceService.detachSocket(socket);
       actionBuckets.delete(socket.id);
+      // After any room change still running, so a room joined at the last moment is left too.
+      inRoomQueue(socket, () => {
+        const playerId = socket.playerId;
+        const roomId = socket.gameRoomId;
+        const wasSpectator = socket.isSpectator;
+        socket.gameRoomId = null;
+        socket.isSpectator = false;
+        presenceService.detachSocket(socket);
 
-      // Shutting down: the room state stays as-is and is resumed on restart.
-      if (io.shuttingDown) return;
+        // Shutting down: the room state stays as-is and is resumed on restart.
+        if (io.shuttingDown) return;
 
-      if (roomId) {
-        const leaving = wasSpectator
-          ? leaveSpectator(io, socket, roomId, playerId)
-          : leaveRoom(io, socket, roomId, playerId, false);
-        leaving.catch((err) => console.error("[disconnect] leave failed:", err));
-      }
+        if (roomId) {
+          const leaving = wasSpectator
+            ? leaveSpectator(io, socket, roomId, playerId)
+            : leaveRoom(io, socket, roomId, playerId, false);
+          leaving.catch((err) => console.error("[disconnect] leave failed:", err));
+        }
+      });
     });
 
-    socket.on("home", async (clientUserId) => {
-      // Prefer the trusted server-side socket.playerId; fall back to the
-      // client-supplied userId so a fresh socket sitting on the home screen
-      // (no room joined yet) still registers presence and counts as online.
-      const playerId = socket.playerId || socketPlayerId(socket, clientUserId);
-      if (playerId && !socket.playerId) {
-        socket.playerId = playerId;
-      }
-      let roomId = socket.gameRoomId;
-      const wasSpectator = socket.isSpectator;
-
-      // Player is back at home — online regardless of room state.
-      socket.gameRoomId = null;
-      socket.isSpectator = false;
-      if (playerId) presenceService.attachSocket(socket, playerId);
-
-      // If socket state is out of sync, fall back to DB to find any active room
-      // the player is still part of. This covers race conditions where the socket
-      // lost its gameRoomId but the backend still has the player in a room.
-      // Skip the DB fallback for spectators — they're not in `players`.
-      if (!roomId && playerId && !wasSpectator) {
-        try {
-          const staleRoom = await Room.findOne(
-            {
-              status: { $in: ["waiting", "playing"] },
-              "players.player": playerId,
-            },
-            "roomId",
-          ).lean();
-          if (staleRoom) {
-            roomId = staleRoom.roomId;
-          }
-        } catch (err) {
-          console.error("[home] DB fallback lookup failed:", err);
+    socket.on("home", (clientUserId) =>
+      inRoomQueue(socket, async () => {
+        // Prefer the trusted server-side socket.playerId; fall back to the
+        // client-supplied userId so a fresh socket sitting on the home screen
+        // (no room joined yet) still registers presence and counts as online.
+        const playerId = socket.playerId || socketPlayerId(socket, clientUserId);
+        if (playerId && !socket.playerId) {
+          socket.playerId = playerId;
         }
-      }
+        let roomId = socket.gameRoomId;
+        const wasSpectator = socket.isSpectator;
 
-      if (roomId) {
-        try {
-          if (wasSpectator) {
-            await leaveSpectator(io, socket, roomId, playerId);
-          } else {
-            await leaveRoom(io, socket, roomId, playerId, true);
+        // Player is back at home — online regardless of room state.
+        socket.gameRoomId = null;
+        socket.isSpectator = false;
+        if (playerId) presenceService.attachSocket(socket, playerId);
+
+        // If socket state is out of sync, fall back to DB to find any active room
+        // the player is still part of. This covers race conditions where the socket
+        // lost its gameRoomId but the backend still has the player in a room.
+        // Skip the DB fallback for spectators — they're not in `players`.
+        if (!roomId && playerId && !wasSpectator) {
+          try {
+            const staleRoom = await Room.findOne(
+              {
+                status: { $in: ["waiting", "playing"] },
+                "players.player": playerId,
+              },
+              "roomId",
+            ).lean();
+            if (staleRoom) {
+              roomId = staleRoom.roomId;
+            }
+          } catch (err) {
+            console.error("[home] DB fallback lookup failed:", err);
           }
-        } catch (err) {
-          console.error("[home] leave failed:", err);
         }
-      }
-    });
+
+        if (roomId) {
+          try {
+            if (wasSpectator) {
+              await leaveSpectator(io, socket, roomId, playerId);
+            } else {
+              await leaveRoom(io, socket, roomId, playerId, true);
+            }
+          } catch (err) {
+            console.error("[home] leave failed:", err);
+          }
+        }
+      }),
+    );
 
     // Wraps a game-action listener so spectators (read-only sockets) cannot
     // submit votes, mute, declare roles, accept rematches, etc. Also enforces

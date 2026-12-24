@@ -17,6 +17,10 @@ const socketsIn = (io, roomId) => {
 const getPlayerSocketCount = (io, roomId) =>
   socketsIn(io, roomId).filter((s) => !s.isSpectator).length;
 
+// Stricter: only sockets whose own seat is this room.
+const getSeatedCount = (io, roomId) =>
+  socketsIn(io, roomId).filter((s) => !s.isSpectator && s.gameRoomId === roomId).length;
+
 // Live player (non-spectator) sockets of one user seated in a room.
 const getPlayerSockets = (io, roomId, playerId) =>
   socketsIn(io, roomId).filter(
@@ -58,6 +62,7 @@ const takeOverSeat = (io, socket, roomId, playerId) => {
 
 module.exports = {
   getPlayerSocketCount,
+  getSeatedCount,
   getPlayerSockets,
   seatSocket,
   unseatSocket,
