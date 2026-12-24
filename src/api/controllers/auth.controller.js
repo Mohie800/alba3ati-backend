@@ -1,9 +1,10 @@
 const User = require("../models/user.model");
 const BannedDevice = require("../models/bannedDevice.model");
-const NameChangeLog = require("../models/nameChangeLog.model");
+const { changeName, nextNameChangeAt } = require("../services/nameChange.service");
 const config = require("../../config/config");
 const { recordNewUser } = require("../game/dailyStats.game");
 const { verifyGoogleToken } = require("../../utils/google");
+const { MAX_NAME, shortenName, accountName } = require("../../utils/playerName");
 const {
   verifyAppleToken,
   canRevoke,
@@ -22,7 +23,9 @@ const normalizeDeviceId = (id) => (id ? id.trim().toLowerCase() : null);
 
 exports.register = async (req, res) => {
   try {
-    const { name, deviceId, referralCode } = req.body;
+    const { deviceId, referralCode } = req.body;
+    // Older apps allow 20 characters here.
+    const name = shortenName(req.body.name);
 
     // Validate input
     if (!name) {
@@ -220,7 +223,7 @@ exports.updateName = async (req, res) => {
   try {
     const { userId, name } = req.body;
 
-    if (!userId || !name || name.trim().length < 2) {
+    if (!userId || typeof name !== "string" || name.trim().length < 2) {
       return res.status(400).json({
         success: false,
         error: "userId and a name with at least 2 characters are required",
@@ -232,25 +235,45 @@ exports.updateName = async (req, res) => {
       return res.status(404).json({ success: false, error: "User not found" });
     }
 
-    const trimmedName = name.trim();
-    if (existing.name !== trimmedName) {
-      await NameChangeLog.create({
-        user: userId,
-        oldName: existing.name,
-        newName: trimmedName,
+    // A long name from before the limit may be saved again unchanged.
+    if (name.trim().length > MAX_NAME && name.trim() !== existing.name) {
+      return res.status(400).json({
+        success: false,
+        code: "NAME_TOO_LONG",
+        error: `الاسم لازم يكون ${MAX_NAME} حرف أو أقل`,
       });
     }
 
-    existing.name = trimmedName;
-    await existing.save();
+    const { user, nextChangeAt, locked } = await changeName(existing, name.trim());
+    if (locked) {
+      return res.status(409).json({
+        success: false,
+        code: "NAME_LOCKED",
+        error: "تقدر تغيّر اسمك مرة واحدة كل 30 يوم",
+        data: { nextChangeAt },
+      });
+    }
 
     res.json({
       success: true,
-      data: { user: { id: existing._id, name: existing.name } },
+      data: { user: { id: user._id, name: user.name }, nextChangeAt },
     });
   } catch (error) {
     console.error("Update name error:", error);
     res.status(500).json({ success: false, error: "Failed to update name" });
+  }
+};
+
+// GET /api/auth/name-change?userId= : when the name can change again (null = now)
+exports.getNameChange = async (req, res) => {
+  try {
+    if (!require("mongoose").isValidObjectId(req.query.userId)) {
+      return res.status(400).json({ success: false, error: "userId is required" });
+    }
+    res.json({ success: true, data: { nextChangeAt: await nextNameChangeAt(req.query.userId) } });
+  } catch (error) {
+    console.error("Name change check error:", error);
+    res.status(500).json({ success: false, error: "Failed to check name change" });
   }
 };
 
@@ -335,7 +358,7 @@ exports.googleRegister = async (req, res) => {
 
     const deviceIsNew = await isDeviceNew(normalizedDeviceId);
     const user = await User.create({
-      name: payload.name,
+      name: accountName(payload.name),
       email: email || undefined,
       googleId: payload.googleId,
       profilePicture: payload.picture,
@@ -618,7 +641,7 @@ exports.appleContinue = async (req, res) => {
     const deviceIsNew = isNew && (await isDeviceNew(device));
     if (isNew) {
       user = await User.create({
-        name: (typeof name === "string" && name.trim().slice(0, 20)) || "لاعب",
+        name: accountName(name),
         email: email || undefined,
         appleId,
         authProvider: "apple",

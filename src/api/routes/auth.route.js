@@ -10,6 +10,7 @@ router.post("/register", authController.register);
 
 // PUT /api/auth/update-name
 router.put("/update-name", requireUser(), authController.updateName);
+router.get("/name-change", requireUser(), authController.getNameChange);
 router.put("/update-character", requireUser(), authController.updateCharacter);
 
 // GET /api/auth/check-ban?deviceId=xxx
