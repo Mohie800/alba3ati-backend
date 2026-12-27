@@ -84,6 +84,7 @@ const { maybeNotifyGameForming } = require("../api/services/gameFormingPush.serv
 const { seatSocket, takeOverSeat } = require("../api/game/roomMembership");
 const { inRoomQueue } = require("../api/game/roomQueue");
 const { cleanStaleRooms } = require("../api/game/staleRooms");
+const { sweepEndedVoice } = require("../api/game/voiceSweep");
 
 function isMaintenanceActive(appSettings, userId) {
   if (!appSettings.maintenanceMode) return false;
@@ -202,6 +203,22 @@ module.exports = (server) => {
     },
     5 * 60 * 1000,
   );
+
+  // Voice connections left behind in ended rooms
+  let voiceSweepRunning = false;
+  setInterval(async () => {
+    if (voiceSweepRunning) return;
+    voiceSweepRunning = true;
+    try {
+      for (const { roomId, userId } of await sweepEndedVoice()) {
+        console.log(`[VoiceSweep] removed ${userId} from ended room ${roomId}`);
+      }
+    } catch (err) {
+      console.error("[VoiceSweep] Error:", err.message);
+    } finally {
+      voiceSweepRunning = false;
+    }
+  }, 60 * 1000).unref();
 
   // ---- Per-socket rate limiter for gameplay events ----
   // Sliding-1s window. Drops events silently above the limit so accidental
