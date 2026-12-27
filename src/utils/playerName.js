@@ -1,5 +1,6 @@
 const { randomInt } = require("crypto");
 
+const MIN_NAME = 3; // name changes only; same as PLAYER_NAME_MIN in the app
 const MAX_NAME = 15; // same as PLAYER_NAME_MAX in the app
 // Name parts that mean nothing without the word after them.
 const UNFINISHED = /^(عبد|أبو|ابو|أبي|ابي|أم|ام|بن|بنت|آل|abd|abdel|abdul|abdal|abu|al|el|bin|ibn)$/i;
@@ -27,7 +28,13 @@ function shortenName(name) {
   return cut.trim();
 }
 
-// No usable name from Google or Apple: "لاعب 482".
-const accountName = (name) => shortenName(name) || `لاعب ${randomInt(100, 1000)}`;
+// False for emoji-only names. Keycap emojis (1️⃣) contain a plain digit, so they go first.
+const hasLetters = (name) => /[\p{L}\p{N}]/u.test(clean(name).replace(/[0-9]\uFE0F?\u20E3/g, ""));
 
-module.exports = { MAX_NAME, shortenName, accountName };
+// No usable name from Google or Apple: "لاعب 482".
+const accountName = (name) => {
+  const short = shortenName(name);
+  return hasLetters(short) ? short : `لاعب ${randomInt(100, 1000)}`;
+};
+
+module.exports = { MIN_NAME, MAX_NAME, shortenName, hasLetters, accountName };

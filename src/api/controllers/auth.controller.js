@@ -4,7 +4,7 @@ const { changeName, nextNameChangeAt } = require("../services/nameChange.service
 const config = require("../../config/config");
 const { recordNewUser } = require("../game/dailyStats.game");
 const { verifyGoogleToken } = require("../../utils/google");
-const { MAX_NAME, shortenName, accountName } = require("../../utils/playerName");
+const { MIN_NAME, MAX_NAME, shortenName, hasLetters, accountName } = require("../../utils/playerName");
 const {
   verifyAppleToken,
   canRevoke,
@@ -32,6 +32,13 @@ exports.register = async (req, res) => {
       return res.status(400).json({
         success: false,
         error: "Name is required",
+      });
+    }
+    if (!hasLetters(name)) {
+      return res.status(400).json({
+        success: false,
+        code: "NAME_NO_LETTERS",
+        error: "الاسم لازم يكون فيه حروف، ما إيموجي بس",
       });
     }
 
@@ -223,10 +230,10 @@ exports.updateName = async (req, res) => {
   try {
     const { userId, name } = req.body;
 
-    if (!userId || typeof name !== "string" || name.trim().length < 2) {
+    if (!userId || typeof name !== "string" || !name.trim()) {
       return res.status(400).json({
         success: false,
-        error: "userId and a name with at least 2 characters are required",
+        error: "userId and name are required",
       });
     }
 
@@ -235,7 +242,21 @@ exports.updateName = async (req, res) => {
       return res.status(404).json({ success: false, error: "User not found" });
     }
 
-    // A long name from before the limit may be saved again unchanged.
+    // A name from before the limits may be saved again unchanged.
+    if (name.trim().length < MIN_NAME && name.trim() !== existing.name) {
+      return res.status(400).json({
+        success: false,
+        code: "NAME_TOO_SHORT",
+        error: `الاسم لازم يكون ${MIN_NAME} حروف أو أكتر`,
+      });
+    }
+    if (!hasLetters(name) && name.trim() !== existing.name) {
+      return res.status(400).json({
+        success: false,
+        code: "NAME_NO_LETTERS",
+        error: "الاسم لازم يكون فيه حروف، ما إيموجي بس",
+      });
+    }
     if (name.trim().length > MAX_NAME && name.trim() !== existing.name) {
       return res.status(400).json({
         success: false,

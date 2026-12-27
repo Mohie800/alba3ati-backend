@@ -1,6 +1,6 @@
 const { test } = require("node:test");
 const assert = require("node:assert");
-const { MAX_NAME, shortenName, accountName } = require("../utils/playerName");
+const { MAX_NAME, shortenName, hasLetters, accountName } = require("../utils/playerName");
 
 test("short names are kept, spaces tidied", () => {
   assert.equal(shortenName("  محمد   علي "), "محمد علي");
@@ -16,6 +16,12 @@ test("long names keep the whole words that fit", () => {
 test("one long word is cut, never through an emoji", () => {
   assert.equal(shortenName("x".repeat(40)), "x".repeat(MAX_NAME));
   assert.equal(shortenName("x".repeat(14) + "👨‍👩‍👧"), "x".repeat(14));
+});
+
+test("emoji-only names have no letters", () => {
+  for (const n of ["😀😀😀", "👨‍👩‍👧", "🇸🇩🇸🇩", "❤️ ❤️", "1️⃣2️⃣3️⃣", "...", ""]) assert.equal(hasLetters(n), false, n);
+  for (const n of ["محمد", "Ali 😀", "😀م", "123", "٣٣٣"]) assert.equal(hasLetters(n), true, n);
+  assert.match(accountName("😀😀😀"), /^لاعب [1-9]\d\d$/);
 });
 
 test("an account with no usable name gets a numbered one", () => {
