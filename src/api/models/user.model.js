@@ -68,6 +68,8 @@ const userSchema = new mongoose.Schema({
   referralRewardedAt: { type: Date, default: null },
   // Device had never been seen when this account was created; required to accept a code
   referralEligible: { type: Boolean, default: false },
+  // Admin only; select: false keeps it out of every other response.
+  lastSeenAt: { type: Date, select: false },
   createdAt: { type: Date, default: Date.now },
   stats: {
     gamesPlayed: { type: Number, default: 0 },

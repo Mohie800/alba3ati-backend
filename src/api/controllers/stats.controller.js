@@ -5,6 +5,9 @@ const Contact = require("../models/contact.model");
 const BannedDevice = require("../models/bannedDevice.model");
 const Report = require("../models/report.model");
 const NameChangeLog = require("../models/nameChangeLog.model");
+const DailyStats = require("../models/dailyStats.model");
+const ClientLog = require("../models/clientLog.model");
+const { playerHistory } = require("./report.controller");
 const presenceService = require("../services/presence.service");
 
 exports.getDashboardStats = async (req, res) => {
@@ -69,7 +72,7 @@ exports.getDashboardStats = async (req, res) => {
 };
 
 const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-const { paging, containsRegex, dateRange, sortSpec } = require("../../utils/listQuery");
+const { paging, containsRegex, roomRegex, dateRange, sortSpec } = require("../../utils/listQuery");
 
 const PLAYER_SORTS = {
   createdAt: "createdAt",
@@ -79,7 +82,7 @@ const PLAYER_SORTS = {
   name: "name",
 };
 
-// ?search=&authProvider=guest|google|apple&referred=yes|no&activity=played|never&from=&to=&sort=-coins
+// ?search=&authProvider=guest|google|apple&referred=yes|no&activity=played|never&online=yes&from=&to=&sort=-coins
 exports.getPlayers = async (req, res) => {
   try {
     const { page, limit, skip } = paging(req.query);
@@ -110,13 +113,16 @@ exports.getPlayers = async (req, res) => {
     if (req.query.referred === "no") query.referredBy = null;
     if (req.query.activity === "played") query["stats.gamesPlayed"] = { $gt: 0 };
     if (req.query.activity === "never") query["stats.gamesPlayed"] = { $in: [0, null] };
+    if (req.query.online === "yes") {
+      query._id = { $in: presenceService.getOnlinePlayers().map((p) => p.userId) };
+    }
     const joined = dateRange(req.query.from, req.query.to);
     if (joined) query.createdAt = joined;
 
     const sort = sortSpec(req.query.sort, PLAYER_SORTS, { createdAt: -1 });
 
     const [players, total] = await Promise.all([
-      User.find(query).sort(sort).skip(skip).limit(limit),
+      User.find(query).select("+lastSeenAt").sort(sort).skip(skip).limit(limit),
       User.countDocuments(query),
     ]);
 
@@ -131,6 +137,7 @@ exports.getPlayers = async (req, res) => {
     const bannedSet = new Set(banned.map((b) => b.deviceId));
     const rows = players.map((p) => ({
       ...p.toObject(),
+      presence: presenceService.getPresence(p._id),
       isBanned: !!p.deviceId && bannedSet.has(p.deviceId.toLowerCase()),
     }));
 
@@ -148,23 +155,70 @@ exports.getPlayers = async (req, res) => {
   }
 };
 
+// { status, roomId?, roomStatus?, lastSeenAt, lastOpenedDay }. lastOpenedDay covers players not seen since lastSeenAt was added.
+async function presenceOf(user) {
+  const presence = presenceService.getPresence(user._id);
+  const lastSeenAt = user.lastSeenAt || null;
+  let lastOpenedDay = null;
+  if (presence.status === "offline" && !lastSeenAt) {
+    const day = await DailyStats.findOne({ appUsers: user._id }).sort({ date: -1 }).select("date").lean();
+    lastOpenedDay = day?.date || null;
+  }
+  return { ...presence, lastSeenAt, lastOpenedDay };
+}
+
+exports.getPlayerPresence = async (req, res) => {
+  try {
+    const user = await User.findById(req.params.id).select("+lastSeenAt _id").lean();
+    if (!user) return res.status(404).json({ success: false, message: "Player not found" });
+    res.json({ success: true, data: { presence: await presenceOf(user) } });
+  } catch (err) {
+    res.status(500).json({ success: false, message: "Server error" });
+  }
+};
+
+// Reports against the player, the ban on their phone, and their latest app errors.
+exports.getPlayerHistory = async (req, res) => {
+  try {
+    const user = await User.findById(req.params.id).select("deviceId").lean();
+    if (!user) return res.status(404).json({ success: false, message: "Player not found" });
+    const [history, errors, errorCount] = await Promise.all([
+      playerHistory(user._id, user.deviceId),
+      ClientLog.find({ user: user._id })
+        .select("kind key message app update platform createdAt")
+        .sort({ createdAt: -1 })
+        .limit(10)
+        .lean(),
+      ClientLog.countDocuments({ user: user._id }),
+    ]);
+    res.json({ success: true, data: { ...history, errors, errorCount } });
+  } catch (err) {
+    console.error("Player history error:", err);
+    res.status(500).json({ success: false, message: "Server error" });
+  }
+};
+
 exports.getPlayerDetail = async (req, res) => {
   try {
-    const player = await User.findById(req.params.id);
+    const player = await User.findById(req.params.id).select("+lastSeenAt");
     if (!player) {
       return res
         .status(404)
         .json({ success: false, message: "Player not found" });
     }
 
-    const [games, deviceBanned, referrer, referred] = await Promise.all([
+    const [games, ban, presence, referrer, referred] = await Promise.all([
       Room.find({ "players.player": req.params.id })
         .select("roomId status players roundNumber createdAt")
         .sort({ createdAt: -1 })
         .limit(50),
       player.deviceId
-        ? BannedDevice.findOne({ deviceId: player.deviceId })
+        ? BannedDevice.findOne({
+            deviceId: player.deviceId.trim().toLowerCase(),
+            $or: [{ expiresAt: null }, { expiresAt: { $gt: new Date() } }],
+          }).select("reason bannedAt expiresAt")
         : null,
+      presenceOf(player),
       player.referredBy
         ? User.findById(player.referredBy).select("_id name referralCode")
         : null,
@@ -179,7 +233,9 @@ exports.getPlayerDetail = async (req, res) => {
       data: {
         player,
         games,
-        deviceBanned: !!deviceBanned,
+        deviceBanned: !!ban,
+        ban,
+        presence,
         referral: { referrer, referred },
       },
     });
@@ -218,7 +274,7 @@ exports.getGames = async (req, res) => {
         .select("_id")
         .limit(200);
       query.$or = [
-        { roomId: term.toLowerCase() },
+        { roomId: roomRegex(term) },
         { "players.player": { $in: players.map((p) => p._id) } },
       ];
     }
@@ -428,12 +484,21 @@ exports.getCoinTransactions = async (req, res) => {
   }
 };
 
+const coinsByType = (since) =>
+  CoinTransaction.aggregate([
+    { $match: { createdAt: { $gte: since } } },
+    { $group: { _id: "$type", totalAmount: { $sum: "$amount" }, count: { $sum: 1 } } },
+    { $sort: { count: -1 } },
+  ]);
+
+// ?days=30 sets the length of periodBreakdown
 exports.getCoinStats = async (req, res) => {
   try {
+    const days = Math.min(Math.max(parseInt(req.query.days) || 30, 1), 365);
     const today = new Date();
     today.setHours(0, 0, 0, 0);
 
-    const [totalCoins, breakdownByType, todayBreakdown, recentTransactions] =
+    const [totalCoins, breakdownByType, todayBreakdown, periodBreakdown, recentTransactions] =
       await Promise.all([
         User.aggregate([
           { $group: { _id: null, total: { $sum: "$coins" } } },
@@ -448,17 +513,8 @@ exports.getCoinStats = async (req, res) => {
           },
           { $sort: { count: -1 } },
         ]),
-        CoinTransaction.aggregate([
-          { $match: { createdAt: { $gte: today } } },
-          {
-            $group: {
-              _id: "$type",
-              totalAmount: { $sum: "$amount" },
-              count: { $sum: 1 },
-            },
-          },
-          { $sort: { count: -1 } },
-        ]),
+        coinsByType(today),
+        coinsByType(new Date(Date.now() - days * 86400000)),
         CoinTransaction.find()
           .sort({ createdAt: -1 })
           .limit(20)
@@ -483,6 +539,7 @@ exports.getCoinStats = async (req, res) => {
         totalSpent,
         breakdownByType,
         todayBreakdown,
+        periodBreakdown,
         recentTransactions,
       },
     });

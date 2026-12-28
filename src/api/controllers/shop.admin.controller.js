@@ -218,8 +218,9 @@ exports.getPlayerCoins = async (req, res) => {
 
 exports.adjustPlayerCoins = async (req, res) => {
   try {
-    const { amount, reason } = req.body;
-    if (!amount || amount === 0) {
+    const { reason } = req.body;
+    let amount = Math.trunc(Number(req.body.amount));
+    if (!amount) {
       return res.status(400).json({ success: false, message: "Non-zero amount required" });
     }
     const user = await User.findOneAndUpdate(
@@ -232,9 +233,11 @@ exports.adjustPlayerCoins = async (req, res) => {
     }
     // Prevent negative balance
     if (user.coins < 0) {
+      amount -= user.coins; // only what they had was taken
       await User.findByIdAndUpdate(req.params.id, { $set: { coins: 0 } });
       user.coins = 0;
     }
+    if (!amount) return res.status(400).json({ success: false, message: "This player has no coins to take" });
     await CoinTransaction.create({
       user: req.params.id,
       amount,
@@ -242,7 +245,7 @@ exports.adjustPlayerCoins = async (req, res) => {
       type: "admin_adjust",
       meta: { reason: reason || null },
     });
-    res.json({ success: true, data: { newBalance: user.coins } });
+    res.json({ success: true, data: { newBalance: user.coins, amount } });
   } catch (err) {
     res.status(500).json({ success: false, message: "Server error" });
   }

@@ -187,6 +187,41 @@ function firstNightHits(game) {
   return { hits: attacks.filter((a) => ba3ati.has(idOf(a.target))).length, attacks: attacks.length };
 }
 
+// One game with names and roles, for the admin pages. user: id -> { _id, name } | null
+function presentGame(game, user) {
+  return {
+    _id: idOf(game._id),
+    roomId: game.roomId,
+    gameNumber: game.gameNumber,
+    result: game.result,
+    rounds: game.rounds,
+    endedBy: game.endedBy || null,
+    endedAt: game.endedAt,
+    seconds: game.startedAt ? Math.round((game.endedAt - game.startedAt) / 1000) : null,
+    dealtBy: user(game.dealtBy),
+    firstNight: firstNightHits(game),
+    firstVote: firstVote(game),
+    players: game.players.map((p) => ({
+      user: user(p.user),
+      roleId: p.dealtRoleId || p.roleId,
+      endRoleId: p.roleId,
+      outcome: p.outcome,
+      status: p.status,
+      kills: p.kills || 0,
+      leftMidGame: p.leftMidGame,
+      phone: p.phone || null,
+    })),
+    actions: (game.actions || []).map((a) => ({
+      round: a.round,
+      type: a.type,
+      player: user(a.player),
+      target: user(a.target),
+      target2: user(a.target2),
+      at: a.at,
+    })),
+  };
+}
+
 async function weekReport(week) {
   const { startsAt, endsAt } = weekly.weekBounds(week);
   const [records, scores, first] = await Promise.all([
@@ -214,36 +249,7 @@ async function weekReport(week) {
   const byId = new Map(users.map((u) => [idOf(u._id), { _id: idOf(u._id), name: u.name }]));
   const user = (id) => byId.get(idOf(id)) || null;
 
-  const showGame = ({ game, reason }) => ({
-    _id: idOf(game._id),
-    roomId: game.roomId,
-    gameNumber: game.gameNumber,
-    reason,
-    result: game.result,
-    rounds: game.rounds,
-    endedBy: game.endedBy || null,
-    endedAt: game.endedAt,
-    seconds: game.startedAt ? Math.round((game.endedAt - game.startedAt) / 1000) : null,
-    dealtBy: user(game.dealtBy),
-    firstNight: firstNightHits(game),
-    firstVote: firstVote(game),
-    players: game.players.map((p) => ({
-      user: user(p.user),
-      roleId: p.dealtRoleId || p.roleId,
-      outcome: p.outcome,
-      status: p.status,
-      leftMidGame: p.leftMidGame,
-      phone: p.phone || null,
-    })),
-    actions: (game.actions || []).map((a) => ({
-      round: a.round,
-      type: a.type,
-      player: user(a.player),
-      target: user(a.target),
-      target2: user(a.target2),
-      at: a.at,
-    })),
-  });
+  const showGame = ({ game, reason }) => ({ ...presentGame(game, user), reason });
 
   return {
     week,
@@ -277,5 +283,6 @@ module.exports = {
   countFlagged,
   comparePlayers,
   firstNightHits,
+  presentGame,
   weekReport,
 };

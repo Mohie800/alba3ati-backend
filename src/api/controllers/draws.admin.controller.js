@@ -49,15 +49,18 @@ exports.getPlayerDraws = async (req, res) => {
 exports.grantCards = async (req, res) => {
   try {
     const { card, reason } = req.body;
-    const count = Math.trunc(Number(req.body.count));
+    let count = Math.trunc(Number(req.body.count));
     if (!E.BANNERS[card] || !count || Math.abs(count) > 1000) return fail(res, 400, "card and a non-zero count are required");
     if (!mongoose.isValidObjectId(req.params.id)) return fail(res, 400, "Bad id");
     const field = `draws.cards.${card}`;
     let user = await User.findByIdAndUpdate(req.params.id, { $inc: { [field]: count } }, { new: true, projection: "coins draws" });
     if (!user) return fail(res, 404, "Player not found");
-    if ((user.draws?.cards?.[card] || 0) < 0) {
+    const left = user.draws?.cards?.[card] || 0;
+    if (left < 0) {
+      count -= left; // only what they had was taken
       user = await User.findByIdAndUpdate(req.params.id, { $set: { [field]: 0 } }, { new: true, projection: "coins draws" });
     }
+    if (!count) return fail(res, 400, "This player has no such cards to take");
     // Logged with the coin history so the player page shows who got what.
     await CoinTransaction.create({
       user: req.params.id,
@@ -66,7 +69,7 @@ exports.grantCards = async (req, res) => {
       type: "admin_adjust",
       meta: { cards: { [card]: count }, reason: reason || null, admin: req.admin?.id || null },
     });
-    res.json({ success: true, data: { cards: user.draws?.cards || {} } });
+    res.json({ success: true, data: { cards: user.draws?.cards || {}, count } });
   } catch (err) {
     console.error("[draws admin] grant:", err);
     fail(res, 500, "Server error");

@@ -1,6 +1,9 @@
 const mongoose = require("mongoose");
 const ClientLog = require("../models/clientLog.model");
-const { paging, containsRegex, dateRange } = require("../../utils/listQuery");
+const AdminMark = require("../models/adminMark.model");
+const { loadErrorStates, releasesReporting, lastUpdateAt } = require("../services/adminMarks.service");
+const { clearSlow } = require("./attention.admin.controller");
+const { paging, containsRegex, roomRegex, dateRange } = require("../../utils/listQuery");
 
 const MAX_BATCH = 20;
 const PER_HOUR = 200; // per user (or IP): a client stuck in an error loop can't flood the collection
@@ -99,7 +102,7 @@ function filter(q) {
   if (term) {
     match.$or = [
       { message: containsRegex(term) },
-      { roomId: term.toLowerCase() },
+      { roomId: roomRegex(term) },
       { update: containsRegex(term) },
       ...(oid(term) ? [{ user: new mongoose.Types.ObjectId(term) }] : []),
     ];
@@ -107,13 +110,32 @@ function filter(q) {
   return match;
 }
 
-/** One row per problem (key): how often, how many players, which app updates. */
+/** One row per problem (key): how often, how many players, which app updates. ?status=open|new|fixed|ignored|all (default all) */
 exports.adminGroups = async (req, res) => {
   try {
     const { page, limit, skip } = paging(req.query);
     const sortField = req.query.sort === "-total" ? "total" : req.query.sort === "-users" ? "users" : "lastAt";
+    const { status } = req.query;
+    const [states, since] = await Promise.all([loadErrorStates(), lastUpdateAt()]);
+    const keysIn = (...list) => [...states].filter(([, s]) => list.includes(s)).map(([k]) => k);
+    const match = filter(req.query);
+    const only = {
+      open: { key: { $nin: keysIn("fixed", "ignored") } },
+      new: { key: { $nin: keysIn("fixed", "ignored") } },
+      fixed: { key: { $in: keysIn("fixed", "back") } },
+      ignored: { key: { $in: keysIn("ignored") } },
+    }[status];
+    if (status === "new") {
+      const firsts = since
+        ? await ClientLog.aggregate([
+            { $group: { _id: "$key", firstAt: { $min: "$createdAt" } } },
+            { $match: { firstAt: { $gte: since } } },
+          ])
+        : [];
+      match.$and = [{ key: { $in: firsts.map((f) => f._id) } }];
+    }
     const [out] = await ClientLog.aggregate([
-      { $match: filter(req.query) },
+      { $match: only ? { $and: [match, only] } : match },
       { $sort: { createdAt: -1 } },
       {
         $group: {
@@ -133,10 +155,49 @@ exports.adminGroups = async (req, res) => {
       { $facet: { rows: [{ $skip: skip }, { $limit: limit }], total: [{ $count: "n" }] } },
     ]).allowDiskUse(true);
     const total = out.total[0]?.n || 0;
-    const groups = out.rows.map((g) => ({ ...g, key: g._id, _id: g._id, updates: g.updates.filter(Boolean).slice(0, 5) }));
-    res.json({ success: true, data: { groups, total, page, pages: Math.ceil(total / limit) } });
+    // firstAt above only covers the filtered reports.
+    const firsts = await ClientLog.aggregate([
+      { $match: { key: { $in: out.rows.map((g) => g._id) } } },
+      { $group: { _id: "$key", firstAt: { $min: "$createdAt" } } },
+    ]);
+    const firstOf = new Map(firsts.map((f) => [f._id, f.firstAt]));
+    const groups = out.rows.map((g) => ({
+      ...g,
+      key: g._id,
+      updates: g.updates.filter(Boolean).slice(0, 5),
+      firstAt: firstOf.get(g._id) || g.firstAt,
+      isNew: !!since && firstOf.get(g._id) >= since,
+      state: states.get(g._id) || "open",
+    }));
+    res.json({ success: true, data: { groups, lastUpdateAt: since, total, page, pages: Math.ceil(total / limit) } });
   } catch (err) {
     console.error("[clientLog] groups failed:", err);
+    res.status(500).json({ success: false, message: "Server error" });
+  }
+};
+
+/** PUT { key, status: "fixed" | "ignored" | "open" } */
+exports.adminMark = async (req, res) => {
+  try {
+    const { key, status } = req.body;
+    if (typeof key !== "string" || !key || key.length > 400 || !["fixed", "ignored", "open"].includes(status)) {
+      return res.status(400).json({ success: false, message: "Invalid error group" });
+    }
+    const which = { kind: "error", key };
+    if (status === "open") {
+      await AdminMark.deleteOne(which);
+    } else {
+      const releases = status === "fixed" ? await releasesReporting(key) : [];
+      await AdminMark.updateOne(
+        which,
+        { $set: { status, releases, by: req.admin.id, at: new Date() } },
+        { upsert: true },
+      );
+    }
+    clearSlow();
+    res.json({ success: true });
+  } catch (err) {
+    console.error("[clientLog] mark failed:", err);
     res.status(500).json({ success: false, message: "Server error" });
   }
 };
@@ -150,7 +211,8 @@ exports.adminList = async (req, res) => {
       ClientLog.find(match).sort({ createdAt: -1 }).skip(skip).limit(limit).populate("user", "name").lean(),
       ClientLog.countDocuments(match),
     ]);
-    res.json({ success: true, data: { logs, total, page, pages: Math.ceil(total / limit) } });
+    const state = req.query.key ? (await loadErrorStates()).get(String(req.query.key)) || "open" : null;
+    res.json({ success: true, data: { logs, state, total, page, pages: Math.ceil(total / limit) } });
   } catch (err) {
     console.error("[clientLog] list failed:", err);
     res.status(500).json({ success: false, message: "Server error" });

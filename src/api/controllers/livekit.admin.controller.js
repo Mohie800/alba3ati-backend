@@ -47,17 +47,18 @@ const rosterOf = (game) =>
     : [];
 
 exports.getActiveRooms = async (req, res) => {
-  if (!config.livekitApiKey || !config.livekitApiSecret) {
-    return res
-      .status(500)
-      .json({ success: false, message: "LiveKit is not configured" });
-  }
-
   try {
     const svc = svcClient();
-    const lkRooms = (await svc.listRooms()).filter((r) =>
-      r.name.startsWith(ROOM_PREFIX),
-    );
+    // Games still show when the voice server can't be reached.
+    let voiceAvailable = !!(config.livekitApiKey && config.livekitApiSecret);
+    const listed = voiceAvailable
+      ? await svc.listRooms().catch((err) => {
+          console.error("[voice monitor] listRooms failed:", err.message);
+          voiceAvailable = false;
+          return [];
+        })
+      : [];
+    const lkRooms = listed.filter((r) => r.name.startsWith(ROOM_PREFIX));
 
     const withParticipants = await Promise.all(
       lkRooms.map(async (r) => {
@@ -124,8 +125,11 @@ exports.getActiveRooms = async (req, res) => {
       };
     });
 
-    // Games in progress with nobody in voice right now (الحلة walks and meetings have no voice).
-    const silent = await Room.find({ status: "playing", roomId: { $nin: roomIds } })
+    // Lobbies and games with nobody in voice right now (الحلة walks and meetings have no voice).
+    const silent = await Room.find({
+      roomId: { $nin: roomIds },
+      $or: [{ status: "playing" }, { status: "waiting", activePlayers: { $gt: 0 } }],
+    })
       .select("roomId host status gamePhase mode players createdAt")
       .populate("players.player", "name")
       .lean();
@@ -150,7 +154,7 @@ exports.getActiveRooms = async (req, res) => {
     // Live voice first, busiest first.
     rooms.sort((a, b) => Number(b.voiceLive) - Number(a.voiceLive) || b.numParticipants - a.numParticipants);
 
-    res.json({ success: true, data: { rooms, count: rooms.length } });
+    res.json({ success: true, data: { rooms, count: rooms.length, voiceAvailable } });
   } catch (err) {
     res
       .status(500)

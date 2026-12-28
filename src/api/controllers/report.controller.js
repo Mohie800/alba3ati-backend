@@ -1,5 +1,5 @@
 const Report = require("../models/report.model");
-const { containsRegex, dateRange } = require("../../utils/listQuery");
+const { containsRegex, roomRegex, dateRange } = require("../../utils/listQuery");
 const User = require("../models/user.model");
 const BannedDevice = require("../models/bannedDevice.model");
 const { kickBanned } = require("../services/banEnforcement.service");
@@ -56,17 +56,26 @@ exports.getReports = async (req, res) => {
       query.$or = [
         { reporterName: rx },
         { reportedPlayerName: rx },
-        { roomId: term.toLowerCase() },
+        { roomId: roomRegex(term) },
         { details: rx },
       ];
     }
     const created = dateRange(req.query.from, req.query.to);
     if (created) query.createdAt = created;
 
-    const [reports, total] = await Promise.all([
-      Report.find(query).sort({ createdAt: -1 }).skip(skip).limit(limit),
+    const [found, total] = await Promise.all([
+      Report.find(query).sort({ createdAt: -1 }).skip(skip).limit(limit).lean(),
       Report.countDocuments(query),
     ]);
+    const counts = await Report.aggregate([
+      { $match: { reportedPlayer: { $in: found.map((r) => r.reportedPlayer) } } },
+      { $group: { _id: "$reportedPlayer", n: { $sum: 1 } } },
+    ]);
+    const timesReported = new Map(counts.map((c) => [String(c._id), c.n]));
+    const reports = found.map((r) => ({
+      ...r,
+      timesReported: timesReported.get(String(r.reportedPlayer)) || 1,
+    }));
 
     res.json({
       success: true,
@@ -85,9 +94,9 @@ exports.getReports = async (req, res) => {
 
 const HISTORY_LIMIT = 50;
 
-// Everything on record about a reported player, apart from the report being viewed.
+// Everything on record about a reported player, apart from the report being viewed (if any).
 async function playerHistory(playerId, deviceId, excludeReportId) {
-  const others = { reportedPlayer: playerId, _id: { $ne: excludeReportId } };
+  const others = { reportedPlayer: playerId, ...(excludeReportId && { _id: { $ne: excludeReportId } }) };
   const [reports, statuses, reporters, ban] = await Promise.all([
     Report.find(others)
       .select("reporterName reason details status adminNote resolvedBy resolvedAt banExpiresAt createdAt")
@@ -127,6 +136,8 @@ async function playerHistory(playerId, deviceId, excludeReportId) {
     reports,
   };
 }
+
+exports.playerHistory = playerHistory;
 
 exports.getReportDetail = async (req, res) => {
   try {

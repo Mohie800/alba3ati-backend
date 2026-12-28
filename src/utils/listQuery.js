@@ -2,6 +2,9 @@
 
 const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
+// Room codes that start with the term
+const roomRegex = (term) => ({ $regex: `^${escapeRegex(term.trim().toLowerCase())}` });
+
 function paging(query, defaultLimit = 20) {
   const page = Math.max(parseInt(query.page) || 1, 1);
   const limit = Math.min(Math.max(parseInt(query.limit) || defaultLimit, 1), 100);
@@ -14,15 +17,14 @@ function containsRegex(term) {
   return t ? { $regex: escapeRegex(t), $options: "i" } : null;
 }
 
-// from/to are YYYY-MM-DD; `to` is inclusive of that whole day
+// Start of the day: YYYY-MM-DD is a Khartoum day; a full ISO time is used as it is
+const dayStart = (v) => (/^\d{4}-\d{2}-\d{2}$/.test(v) ? Date.parse(`${v}T00:00:00+02:00`) : Date.parse(v));
+
+// `to` is inclusive of that whole day
 function dateRange(from, to) {
   const range = {};
-  if (from && !isNaN(Date.parse(from))) range.$gte = new Date(from);
-  if (to && !isNaN(Date.parse(to))) {
-    const end = new Date(to);
-    end.setDate(end.getDate() + 1);
-    range.$lt = end;
-  }
+  if (from && !isNaN(dayStart(from))) range.$gte = new Date(dayStart(from));
+  if (to && !isNaN(dayStart(to))) range.$lt = new Date(dayStart(to) + 86400000);
   return Object.keys(range).length ? range : null;
 }
 
@@ -36,4 +38,4 @@ function sortSpec(sort, allowed, fallback) {
   return fallback;
 }
 
-module.exports = { escapeRegex, paging, containsRegex, dateRange, sortSpec };
+module.exports = { escapeRegex, paging, containsRegex, roomRegex, dateRange, sortSpec };

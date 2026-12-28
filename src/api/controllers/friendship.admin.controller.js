@@ -69,8 +69,10 @@ exports.removeFriendship = async (req, res) => {
   }
 };
 
+// ?days=30 sets the length of friendshipsInPeriod
 exports.getFriendshipStats = async (req, res) => {
   try {
+    const days = Math.min(Math.max(parseInt(req.query.days) || 30, 1), 365);
     const today = new Date();
     today.setHours(0, 0, 0, 0);
 
@@ -79,6 +81,7 @@ exports.getFriendshipStats = async (req, res) => {
       totalBlocks,
       pendingRequests,
       friendshipsToday,
+      friendshipsInPeriod,
       recentRequests,
       topConnected,
     ] = await Promise.all([
@@ -89,6 +92,10 @@ exports.getFriendshipStats = async (req, res) => {
         status: "accepted",
         acceptedAt: { $gte: today },
       }),
+      Friendship.countDocuments({
+        status: "accepted",
+        acceptedAt: { $gte: new Date(Date.now() - days * 86400000) },
+      }),
       Friendship.find({ status: "pending" })
         .populate("requester", "name")
         .populate("recipient", "name")
@@ -98,7 +105,7 @@ exports.getFriendshipStats = async (req, res) => {
       User.find({ friendCount: { $gt: 0 } })
         .select("name friendCount")
         .sort({ friendCount: -1 })
-        .limit(5)
+        .limit(10)
         .lean(),
     ]);
 
@@ -109,6 +116,7 @@ exports.getFriendshipStats = async (req, res) => {
         totalBlocks,
         pendingRequests,
         friendshipsToday,
+        friendshipsInPeriod,
         recentRequests,
         topConnected,
       },

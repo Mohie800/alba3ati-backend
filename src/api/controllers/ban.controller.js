@@ -1,4 +1,5 @@
 const BannedDevice = require("../models/bannedDevice.model");
+const User = require("../models/user.model");
 const { paging, containsRegex } = require("../../utils/listQuery");
 const { kickBanned } = require("../services/banEnforcement.service");
 
@@ -29,10 +30,15 @@ exports.banDevice = async (req, res) => {
     if (expiresAt && isNaN(Date.parse(expiresAt))) {
       return res.status(400).json({ success: false, message: "Invalid expiresAt date" });
     }
+    if (expiresAt && new Date(expiresAt) <= new Date()) {
+      return res.status(400).json({ success: false, message: "The end date must be in the future" });
+    }
 
     const normalized = normalizeDeviceId(deviceId);
 
     // Use findOneAndUpdate with upsert to avoid race condition between findOne and create
+    // An expired ban is over, so it must not block a new one
+    await BannedDevice.deleteOne({ deviceId: normalized, expiresAt: { $ne: null, $lte: new Date() } });
     const existing = await BannedDevice.findOne({ deviceId: normalized });
     if (existing) {
       return res.status(409).json({ success: false, message: "Device is already banned" });
@@ -61,26 +67,51 @@ exports.banDevice = async (req, res) => {
   }
 };
 
-// ?search=<device or reason>&status=permanent|temporary|expired
+// normalized device id -> players on it. iPhone ids are saved in capitals, bans in small letters.
+async function playersOnDevices(deviceIds) {
+  const users = await User.find({
+    deviceId: { $in: deviceIds.flatMap((d) => [d, d.toUpperCase()]) },
+  })
+    .select("name deviceId")
+    .lean();
+  const map = new Map();
+  for (const u of users) {
+    const id = normalizeDeviceId(u.deviceId);
+    map.set(id, [...(map.get(id) || []), { _id: u._id, name: u.name }]);
+  }
+  return map;
+}
+
+// ?search=<device, reason or player name>&status=permanent|temporary|expired
 exports.listBans = async (req, res) => {
   try {
     const { page, limit, skip } = paging(req.query);
     const now = new Date();
     const query = {};
     const rx = containsRegex(req.query.search);
-    if (rx) query.$or = [{ deviceId: rx }, { reason: rx }];
+    if (rx) {
+      const named = await User.find({ name: rx, deviceId: { $ne: null } }).select("deviceId").limit(200).lean();
+      query.$or = [
+        { deviceId: rx },
+        { reason: rx },
+        { deviceId: { $in: named.map((u) => normalizeDeviceId(u.deviceId)) } },
+      ];
+    }
     if (req.query.status === "permanent") query.expiresAt = null;
     if (req.query.status === "temporary") query.expiresAt = { $gt: now };
     if (req.query.status === "expired") query.expiresAt = { $lte: now };
 
-    const [bans, total] = await Promise.all([
+    const [found, total] = await Promise.all([
       BannedDevice.find(query)
         .populate("bannedBy", "username")
         .sort({ bannedAt: -1 })
         .skip(skip)
-        .limit(limit),
+        .limit(limit)
+        .lean(),
       BannedDevice.countDocuments(query),
     ]);
+    const players = await playersOnDevices(found.map((b) => b.deviceId));
+    const bans = found.map((b) => ({ ...b, players: players.get(b.deviceId) || [] }));
 
     res.json({
       success: true,

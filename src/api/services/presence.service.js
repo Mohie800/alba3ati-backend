@@ -6,6 +6,7 @@
 // status changed) and call refreshSocket; listeners hear only real changes.
 
 const { recordAppUser } = require("../game/dailyStats.game");
+const User = require("../models/user.model");
 const userSockets = new Map(); // userId -> Set<socket>
 const presenceMap = new Map(); // userId -> { status, roomId?, roomStatus? }
 const pendingOffline = new Map(); // userId -> timeout
@@ -18,6 +19,12 @@ let changeListener = null;
 // Friends list cache: Map<string(userId), { friends: string[], expiresAt: number }>
 const friendsCache = new Map();
 const FRIENDS_CACHE_TTL = 60 * 1000;
+
+function recordLastSeen(id) {
+  User.updateOne({ _id: id }, { $set: { lastSeenAt: new Date() } }).catch((err) =>
+    console.error("[Presence] lastSeenAt failed:", err.message),
+  );
+}
 
 function normalize(userId) {
   return userId ? userId.toString() : null;
@@ -94,6 +101,7 @@ function attachSocket(socket, userId) {
   userSockets.get(id).add(socket);
   cancelPendingOffline(id);
   recordAppUser(id);
+  recordLastSeen(id);
   refresh(id);
 }
 
@@ -114,6 +122,7 @@ function detachSocket(socket) {
     setTimeout(() => {
       pendingOffline.delete(id);
       if (userSockets.get(id)?.size) return;
+      recordLastSeen(id);
       publish(id, null);
     }, OFFLINE_DEBOUNCE_MS),
   );

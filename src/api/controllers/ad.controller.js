@@ -8,7 +8,7 @@ exports.createAd = async (req, res) => {
       return res.status(400).json({ success: false, message: "Image is required" });
     }
 
-    const { title, link } = req.body;
+    const { title, link, isActive } = req.body;
     if (!title) {
       return res.status(400).json({ success: false, message: "Title is required" });
     }
@@ -17,6 +17,7 @@ exports.createAd = async (req, res) => {
       title,
       imageUrl: "/uploads/ads/" + req.file.filename,
       link: link || null,
+      isActive: isActive !== "false",
       createdBy: req.admin.id,
     });
 

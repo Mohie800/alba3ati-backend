@@ -17,6 +17,8 @@ const livekitAdminController = require("../controllers/livekit.admin.controller"
 const referralController = require("../controllers/referral.controller");
 const announcementController = require("../controllers/announcement.controller");
 const leaderboardController = require("../controllers/leaderboard.controller");
+const gameRecordController = require("../controllers/gameRecord.admin.controller");
+const savedReplyController = require("../controllers/savedReply.admin.controller");
 const upload = require("../middleware/upload");
 
 // Public
@@ -29,6 +31,8 @@ router.get("/players", adminAuth, statsController.getPlayers);
 router.get("/online-players", adminAuth, statsController.getOnlinePlayers);
 router.get("/top-players-coins", adminAuth, statsController.getTopPlayersByCoins);
 router.get("/players/:id", adminAuth, statsController.getPlayerDetail);
+router.get("/players/:id/presence", adminAuth, statsController.getPlayerPresence);
+router.get("/players/:id/history", adminAuth, statsController.getPlayerHistory);
 router.delete("/players/:id", adminAuth, statsController.deletePlayer);
 router.patch(
   "/players/:id/frame",
@@ -42,6 +46,9 @@ router.patch(
 );
 router.get("/games", adminAuth, statsController.getGames);
 router.get("/games/:id", adminAuth, statsController.getGameDetail);
+router.get("/game-records", adminAuth, gameRecordController.list);
+router.get("/game-records/:id", adminAuth, gameRecordController.detail);
+router.get("/attention", adminAuth, require("../controllers/attention.admin.controller").get);
 router.get("/contacts", adminAuth, contactController.getContacts);
 router.get("/contacts/:id", adminAuth, contactController.getContactDetail);
 router.put(
@@ -50,8 +57,13 @@ router.put(
   contactController.respondToContact,
 );
 
+router.get("/saved-replies", adminAuth, savedReplyController.list);
+router.post("/saved-replies", adminAuth, savedReplyController.create);
+router.delete("/saved-replies/:id", adminAuth, savedReplyController.remove);
+
 // Reports
 router.get("/client-logs/groups", adminAuth, require("../controllers/clientLog.controller").adminGroups);
+router.put("/client-logs/mark", adminAuth, require("../controllers/clientLog.controller").adminMark);
 router.get("/client-logs", adminAuth, require("../controllers/clientLog.controller").adminList);
 router.get("/reports", adminAuth, reportController.getReports);
 router.get("/reports/:id", adminAuth, reportController.getReportDetail);
@@ -172,6 +184,7 @@ router.get("/referrals", adminAuth, referralController.adminList);
 // Weekly leaderboard (admin)
 router.get("/weekly-leaderboard", adminAuth, leaderboardController.adminWeekly);
 router.get("/suspicious-games", adminAuth, require("../controllers/farming.controller").adminSuspicious);
+router.put("/suspicious-games/review", adminAuth, require("../controllers/farming.controller").adminReview);
 
 // Player Coins (admin)
 router.get("/players/:id/coins", adminAuth, shopAdminController.getPlayerCoins);
