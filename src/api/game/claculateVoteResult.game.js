@@ -51,7 +51,7 @@ exports.claculateVoteResult = async (io, roomId) => {
   io.to(roomId).emit("stopTimer");
 
   const isHella = room.mode === "hella";
-  const ballots = isHella ? ballotsOf(room) : undefined;
+  const ballots = isHella && room.settings.revealVotes ? ballotsOf(room) : undefined;
   // Only votes for players still alive count; anything else is ignored.
   const { state, eliminated } = resolveVote(roomToState(room), room.votes);
   applyPlayersToRoom(room, state);

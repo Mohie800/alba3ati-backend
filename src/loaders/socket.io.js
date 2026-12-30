@@ -45,6 +45,7 @@ const {
   publicRoom,
   leaveSpectator,
 } = require("../api/controllers/room.controller");
+const { updateRoomSettings } = require("../api/game/roomSettings.game");
 const { socketAuth, socketPlayerId, actorOf } = require("../api/middleware/userAuth");
 const {
   MAX_SPECTATORS,
@@ -458,6 +459,7 @@ module.exports = (server) => {
 
     //public room
     socket.on("publicRoom", (arg) => publicRoom(io, socket, arg));
+    socket.on("updateRoomSettings", (arg) => updateRoomSettings(io, socket, arg));
     registerMainHandlers(io, socket);
 
     socket.on("joinRoom", (payload) =>

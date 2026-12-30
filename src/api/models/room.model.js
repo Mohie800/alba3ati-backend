@@ -34,6 +34,10 @@ const RoomSchema = new mongoose.Schema(
     discussionTime: { type: Number, default: 1 },
     votesVisible: { type: Boolean, default: false },
     deadChat: { type: Boolean, default: false },
+    // Set by the host in the lobby (roomSettings.game.js); rematches keep them.
+    settings: {
+      revealVotes: { type: Boolean, default: true }, // hella: show who voted for whom
+    },
     gamePhase: { type: String, default: "lobby" },
     mode: { type: String, enum: ["classic", "hella"], default: "classic" },
     // Set when the host picked the mode before creating the room; hellaSetMode then refuses.
