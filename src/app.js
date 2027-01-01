@@ -63,7 +63,8 @@ const startServer = async () => {
     console.error("[Recovery] failed:", err);
   }
 
-  server.listen(config.port, () => {
+  // Production is only reached through nginx, so blocked addresses can't go around it.
+  server.listen(config.port, config.host, () => {
     console.log(`Server running on port ${config.port}`);
   });
 

@@ -8,6 +8,7 @@ const { recordGameEnd } = require("./dailyStats.game");
 const { recordGame } = require("./gameRecord.game");
 const { PLAYER_POPULATE } = require("./roomUtils");
 const { decideWinner } = require("./engine/rules");
+const scriptGuard = require("../services/scriptGuard.service");
 
 // Discussion timer expired. The timer already emitted "timerEnds".
 const startVotingPhase = async (io, roomId) => {
@@ -33,8 +34,11 @@ const finishGame = async (io, room, win, endedBy) => {
   if (room.gameHistory.length > 50) room.gameHistory.splice(0, room.gameHistory.length - 50);
   await room.save();
   await recordGame(room, win, endedAt, endedBy);
-  const coinRewards = await updatePlayerStats(room, win);
-  recordGameEnd(room, win);
+  const scripted = scriptGuard.enabled() ? scriptGuard.scriptedPlayers(room, endedAt, endedBy) : [];
+  if (scripted.length) scriptGuard.freeze(io, room, scripted, endedAt);
+  // A match no people could have played counts for nobody.
+  const coinRewards = scripted.length ? {} : await updatePlayerStats(room, win);
+  if (!scripted.length) recordGameEnd(room, win);
   io.to(roomId).emit("gameOver", { room, win, coinRewards });
   if (room.mode === "hella") require("./hella/phases.game").onGameOver(roomId);
 };

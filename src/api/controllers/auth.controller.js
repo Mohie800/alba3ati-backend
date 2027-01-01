@@ -18,6 +18,8 @@ const {
   ensureReferralCode,
 } = require("../services/referral.service");
 const { signUserToken, forgetUser } = require("../services/userToken.service");
+const { deviceBan, findBan, refuseBanned, rememberDevice, forgetDevices } = require("../services/accountBan.service");
+const { takeSignup } = require("../services/signupLimit.service");
 
 const normalizeDeviceId = (id) => (id ? id.trim().toLowerCase() : null);
 
@@ -42,26 +44,16 @@ exports.register = async (req, res) => {
       });
     }
 
-    // Check if device is banned
     const normalizedDeviceId = normalizeDeviceId(deviceId);
-    if (normalizedDeviceId) {
-      const banned = await BannedDevice.findOne({
-        deviceId: normalizedDeviceId,
+    const ban = await deviceBan(normalizedDeviceId);
+    if (ban) return refuseBanned(res, ban);
+
+    if (!(await takeSignup(req.ip))) {
+      return res.status(429).json({
+        success: false,
+        code: "TOO_MANY_SIGNUPS",
+        error: "اتعملت حسابات كتيرة من الشبكة دي اليوم. سجّل بحساب Google أو Apple، أو جرّب بكرة",
       });
-      if (banned) {
-        // Check if ban has expired
-        if (banned.expiresAt && banned.expiresAt < new Date()) {
-          await BannedDevice.deleteOne({ _id: banned._id });
-        } else {
-          return res.status(403).json({
-            success: false,
-            code: "DEVICE_BANNED",
-            error: "This device has been banned",
-            reason: banned.reason,
-            expiresAt: banned.expiresAt,
-          });
-        }
-      }
     }
 
     const deviceIsNew = await isDeviceNew(normalizedDeviceId);
@@ -75,6 +67,7 @@ exports.register = async (req, res) => {
     });
     recordNewUser();
     markDeviceSeen(normalizedDeviceId);
+    rememberDevice(user._id, normalizedDeviceId);
     ensureReferralCode(user).catch((err) =>
       console.error("ensureReferralCode error:", err),
     );
@@ -195,6 +188,7 @@ exports.deleteAccount = async (req, res) => {
       // Delete the user
       User.findByIdAndDelete(userId),
       require("../game/gameRecord.game").forgetPlayer(userId),
+      forgetDevices(userId),
     ]);
 
     forgetUser(userId);
@@ -356,26 +350,9 @@ exports.googleRegister = async (req, res) => {
       });
     }
 
-    // Check device ban
     const normalizedDeviceId = normalizeDeviceId(deviceId);
-    if (normalizedDeviceId) {
-      const banned = await BannedDevice.findOne({
-        deviceId: normalizedDeviceId,
-      });
-      if (banned) {
-        if (banned.expiresAt && banned.expiresAt < new Date()) {
-          await BannedDevice.deleteOne({ _id: banned._id });
-        } else {
-          return res.status(403).json({
-            success: false,
-            code: "DEVICE_BANNED",
-            error: "This device has been banned",
-            reason: banned.reason,
-            expiresAt: banned.expiresAt,
-          });
-        }
-      }
-    }
+    const ban = await deviceBan(normalizedDeviceId);
+    if (ban) return refuseBanned(res, ban);
 
     const deviceIsNew = await isDeviceNew(normalizedDeviceId);
     const user = await User.create({
@@ -389,6 +366,7 @@ exports.googleRegister = async (req, res) => {
     });
     recordNewUser();
     markDeviceSeen(normalizedDeviceId);
+    rememberDevice(user._id, normalizedDeviceId);
     ensureReferralCode(user).catch((err) =>
       console.error("ensureReferralCode error:", err),
     );
@@ -461,10 +439,13 @@ exports.googleLogin = async (req, res) => {
       });
     }
 
-    // Update deviceId
     const normalizedDeviceId = normalizeDeviceId(deviceId);
+    const ban = await findBan({ userId: user._id, deviceId: normalizedDeviceId });
+    if (ban) return refuseBanned(res, ban);
+
     if (normalizedDeviceId) {
       user.deviceId = normalizedDeviceId;
+      rememberDevice(user._id, normalizedDeviceId);
       markDeviceSeen(normalizedDeviceId);
     }
 
@@ -481,26 +462,6 @@ exports.googleLogin = async (req, res) => {
           });
         }
         throw err;
-      }
-    }
-
-    // Check device ban
-    if (normalizedDeviceId) {
-      const banned = await BannedDevice.findOne({
-        deviceId: normalizedDeviceId,
-      });
-      if (banned) {
-        if (banned.expiresAt && banned.expiresAt < new Date()) {
-          await BannedDevice.deleteOne({ _id: banned._id });
-        } else {
-          return res.status(403).json({
-            success: false,
-            code: "DEVICE_BANNED",
-            error: "This device has been banned",
-            reason: banned.reason,
-            expiresAt: banned.expiresAt,
-          });
-        }
       }
     }
 
@@ -593,12 +554,6 @@ exports.linkGoogle = async (req, res) => {
   }
 };
 
-const activeBan = async (deviceId) => {
-  const ban = deviceId ? await BannedDevice.findOne({ deviceId }) : null;
-  if (!ban || (ban.expiresAt && ban.expiresAt < new Date())) return null;
-  return ban;
-};
-
 // Apple's code works once and for 5 minutes, so it is exchanged at every sign-in.
 const saveAppleToken = async (userId, code) => {
   if (!code) return;
@@ -637,16 +592,8 @@ exports.appleContinue = async (req, res) => {
 
     const { appleId, email } = await verifyAppleToken(identityToken);
     const device = normalizeDeviceId(deviceId);
-    const ban = await activeBan(device);
-    if (ban) {
-      return res.status(403).json({
-        success: false,
-        code: "DEVICE_BANNED",
-        error: "This device has been banned",
-        reason: ban.reason,
-        expiresAt: ban.expiresAt,
-      });
-    }
+    const phoneBan = await deviceBan(device);
+    if (phoneBan) return refuseBanned(res, phoneBan);
 
     let user = await User.findOne({ appleId });
     if (!user && email) {
@@ -657,6 +604,9 @@ exports.appleContinue = async (req, res) => {
         if (user.authProvider === "guest") user.authProvider = "apple";
       }
     }
+
+    const ban = user && (await findBan({ userId: user._id }));
+    if (ban) return refuseBanned(res, ban);
 
     const isNew = !user;
     const deviceIsNew = isNew && (await isDeviceNew(device));
@@ -675,7 +625,10 @@ exports.appleContinue = async (req, res) => {
       if (device) user.deviceId = device;
       await user.save();
     }
-    if (device) markDeviceSeen(device);
+    if (device) {
+      markDeviceSeen(device);
+      rememberDevice(user._id, device);
+    }
     saveAppleToken(user._id, authorizationCode);
 
     res.status(isNew ? 201 : 200).json({
@@ -764,15 +717,8 @@ exports.session = async (req, res) => {
     if (stored !== device) {
       return res.status(403).json({ success: false, code: "DEVICE_MISMATCH", authProvider: user.authProvider });
     }
-    const banned = await BannedDevice.findOne({ deviceId: device });
-    if (banned && !(banned.expiresAt && banned.expiresAt < new Date())) {
-      return res.status(403).json({
-        success: false,
-        code: "DEVICE_BANNED",
-        reason: banned.reason,
-        expiresAt: banned.expiresAt,
-      });
-    }
+    const ban = await findBan({ userId, deviceId: device });
+    if (ban) return refuseBanned(res, ban);
     res.json({ success: true, data: { token: signUserToken(user) } });
   } catch (error) {
     console.error("Session error:", error);

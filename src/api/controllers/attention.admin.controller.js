@@ -1,5 +1,6 @@
 const Contact = require("../models/contact.model");
 const Report = require("../models/report.model");
+const AccountBan = require("../models/accountBan.model");
 const ClientLog = require("../models/clientLog.model");
 const weekly = require("../services/weeklyLeaderboard.service");
 const { weekReport } = require("../services/farming.service");
@@ -38,12 +39,13 @@ exports.clearSlow = () => {
 
 exports.get = async (req, res) => {
   try {
-    const [reports, messages, rest] = await Promise.all([
+    const [reports, messages, frozen, rest] = await Promise.all([
       Report.countDocuments({ status: "pending" }),
       Contact.countDocuments({ status: "new" }),
+      AccountBan.countDocuments({ status: "frozen" }),
       slowCounts(),
     ]);
-    res.json({ success: true, data: { reports, messages, ...rest } });
+    res.json({ success: true, data: { reports, messages, frozen, ...rest } });
   } catch (err) {
     console.error("Attention counts error:", err);
     res.status(500).json({ success: false, message: "Server error" });

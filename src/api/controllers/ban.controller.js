@@ -2,6 +2,11 @@ const BannedDevice = require("../models/bannedDevice.model");
 const User = require("../models/user.model");
 const { paging, containsRegex } = require("../../utils/listQuery");
 const { kickBanned } = require("../services/banEnforcement.service");
+const { banAccount, unbanAccount } = require("../services/accountBan.service");
+const AccountBan = require("../models/accountBan.model");
+const mongoose = require("mongoose");
+
+const CHEAT_REASON = "الغش باستخدام برامج آلية وحسابات وهمية";
 
 const normalizeDeviceId = (id) => id.trim().toLowerCase();
 
@@ -157,6 +162,80 @@ exports.checkDevice = async (req, res) => {
   }
 };
 
+// POST /api/admin/players/:id/ban { reason, expiresAt }: the account and every phone it has used
+exports.banPlayer = async (req, res) => {
+  try {
+    const { reason, expiresAt } = req.body;
+    if (typeof reason !== "string" || !reason.trim()) {
+      return res.status(400).json({ success: false, message: "reason is required" });
+    }
+    if (expiresAt && !(new Date(expiresAt) > new Date())) {
+      return res.status(400).json({ success: false, message: "The end date must be in the future" });
+    }
+    if (!(await User.exists({ _id: req.params.id }))) {
+      return res.status(404).json({ success: false, message: "Player not found" });
+    }
+    await banAccount(req.app.get("io"), req.params.id, { reason: reason.trim(), expiresAt, by: req.admin.id });
+    res.status(201).json({ success: true });
+  } catch (err) {
+    console.error("Ban player error:", err);
+    res.status(500).json({ success: false, message: "Server error" });
+  }
+};
+
+// DELETE /api/admin/players/:id/ban
+exports.unbanPlayer = async (req, res) => {
+  try {
+    await unbanAccount(req.params.id);
+    res.json({ success: true });
+  } catch (err) {
+    console.error("Unban player error:", err);
+    res.status(500).json({ success: false, message: "Server error" });
+  }
+};
+
+// GET /api/admin/frozen: accounts the speed check stopped, by match
+exports.listFrozen = async (req, res) => {
+  try {
+    const rows = await AccountBan.find({ status: "frozen" })
+      .sort({ bannedAt: -1 })
+      .populate("user", "name authProvider createdAt coins stats.gamesPlayed")
+      .lean();
+    const games = new Map();
+    for (const { user, game, bannedAt } of rows) {
+      if (!user) continue;
+      const key = `${game?.roomId}:${game?.gameNumber}`;
+      if (!games.has(key)) games.set(key, { _id: key, ...game, frozenAt: bannedAt, accounts: [] });
+      games.get(key).accounts.push({ ...user, gamesPlayed: user.stats?.gamesPlayed || 0, stats: undefined });
+    }
+    res.json({ success: true, data: { games: [...games.values()] } });
+  } catch (err) {
+    console.error("Frozen list error:", err);
+    res.status(500).json({ success: false, message: "Server error" });
+  }
+};
+
+// PUT /api/admin/frozen { users, action: "ban" | "release" }
+exports.resolveFrozen = async (req, res) => {
+  try {
+    const { users, action } = req.body;
+    const valid =
+      Array.isArray(users) && users.length > 0 && users.length <= 100 && users.every((id) => mongoose.isValidObjectId(id));
+    if (!valid || !["ban", "release"].includes(action)) {
+      return res.status(400).json({ success: false, message: "Invalid request" });
+    }
+    const frozen = await AccountBan.find({ user: { $in: users }, status: "frozen" }).select("user").lean();
+    for (const { user } of frozen) {
+      if (action === "release") await unbanAccount(user);
+      else await banAccount(req.app.get("io"), user, { reason: CHEAT_REASON, by: req.admin.id });
+    }
+    res.json({ success: true, data: { count: frozen.length } });
+  } catch (err) {
+    console.error("Resolve frozen error:", err);
+    res.status(500).json({ success: false, message: "Server error" });
+  }
+};
+
 exports.unbanDevice = async (req, res) => {
   try {
     const rawId = req.params.deviceId;
@@ -169,6 +248,7 @@ exports.unbanDevice = async (req, res) => {
     if (!result) {
       return res.status(404).json({ success: false, message: "Ban not found for this device" });
     }
+    if (result.account) await unbanAccount(result.account);
 
     res.json({ success: true, message: "Device unbanned" });
   } catch (err) {

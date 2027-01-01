@@ -10,6 +10,7 @@ delete process.env.USER_JWT_SECRET;
 const users = new Map();
 let settings = { authMode: "off" };
 let bans = [];
+let accountBans = [];
 const query = (doc) => ({
   select() { return this; },
   lean() { return Promise.resolve(doc); },
@@ -27,6 +28,8 @@ stub("api/models/user.model", {
   },
 });
 stub("api/models/appSettings.model", { getSettings: async () => settings });
+stub("api/models/accountBan.model", { find: () => ({ select: () => ({ lean: async () => accountBans }) }) });
+stub("api/models/userDevice.model", {});
 stub("api/models/bannedDevice.model", {
   findOne: async ({ deviceId }) => bans.find((b) => b.deviceId === deviceId) || null,
   deleteOne: async () => {},

@@ -74,6 +74,10 @@ router.post("/bans", adminAuth, banController.banDevice);
 router.get("/bans", adminAuth, banController.listBans);
 router.get("/bans/:deviceId", adminAuth, banController.checkDevice);
 router.delete("/bans/:deviceId", adminAuth, banController.unbanDevice);
+router.post("/players/:id/ban", adminAuth, banController.banPlayer);
+router.delete("/players/:id/ban", adminAuth, banController.unbanPlayer);
+router.get("/frozen", adminAuth, banController.listFrozen);
+router.put("/frozen", adminAuth, banController.resolveFrozen);
 
 // App Settings
 router.get("/app-settings", adminAuth, appSettingsController.getSettings);

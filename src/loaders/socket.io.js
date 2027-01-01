@@ -4,6 +4,7 @@ const config = require("../config/config");
 const Room = require("../api/models/room.model");
 const User = require("../api/models/user.model");
 const BannedDevice = require("../api/models/bannedDevice.model");
+const { accountBan, rememberDevice } = require("../api/services/accountBan.service");
 const {
   sendPushNotification,
 } = require("../api/services/pushNotification.service");
@@ -132,6 +133,17 @@ module.exports = (server) => {
 
   // Player login token: sets socket.authUserId (see userAuth.js for the off/soft/enforce modes).
   io.use(socketAuth);
+
+  io.use(async (socket, next) => {
+    const userId = socket.authUserId;
+    if (!userId) return next();
+    const ban = await accountBan(userId).catch(() => null);
+    if (ban) {
+      return next(Object.assign(new Error("DEVICE_BANNED"), { data: { reason: ban.reason, expiresAt: ban.expiresAt } }));
+    }
+    rememberDevice(userId, socket.handshake.auth?.deviceId);
+    next();
+  });
 
   function getRandomString(length = 7) {
     return Math.random()

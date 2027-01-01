@@ -1,5 +1,6 @@
 const AppSettings = require("../models/appSettings.model");
 const { verifyUserToken } = require("../services/userToken.service");
+const { accountBan, refuseBanned } = require("../services/accountBan.service");
 
 // Shown in the admin panel to judge how many clients send tokens.
 const stats = {
@@ -63,6 +64,9 @@ function requireUser(fields = DEFAULT_FIELDS, { always = false } = {}) {
         return deny(res, 403, "WRONG_USER");
       }
     }
+    // A failed read lets the player through, as the phone check does.
+    const ban = await accountBan(userId).catch(() => null);
+    if (ban) return refuseBanned(res, ban);
     req.userId = userId;
     stats.http.withToken++;
     next();

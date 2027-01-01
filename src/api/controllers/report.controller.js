@@ -2,7 +2,8 @@ const Report = require("../models/report.model");
 const { containsRegex, roomRegex, dateRange } = require("../../utils/listQuery");
 const User = require("../models/user.model");
 const BannedDevice = require("../models/bannedDevice.model");
-const { kickBanned } = require("../services/banEnforcement.service");
+const AccountBan = require("../models/accountBan.model");
+const { banAccount } = require("../services/accountBan.service");
 const Notification = require("../models/notification.model");
 const { sendPushNotification } = require("../services/pushNotification.service");
 
@@ -97,7 +98,8 @@ const HISTORY_LIMIT = 50;
 // Everything on record about a reported player, apart from the report being viewed (if any).
 async function playerHistory(playerId, deviceId, excludeReportId) {
   const others = { reportedPlayer: playerId, ...(excludeReportId && { _id: { $ne: excludeReportId } }) };
-  const [reports, statuses, reporters, ban] = await Promise.all([
+  const active = { $or: [{ expiresAt: null }, { expiresAt: { $gt: new Date() } }] };
+  const [reports, statuses, reporters, phoneBan, accountBan] = await Promise.all([
     Report.find(others)
       .select("reporterName reason details status adminNote resolvedBy resolvedAt banExpiresAt createdAt")
       .populate("resolvedBy", "username")
@@ -111,10 +113,12 @@ async function playerHistory(playerId, deviceId, excludeReportId) {
     deviceId
       ? BannedDevice.findOne({
           deviceId: deviceId.trim().toLowerCase(),
-          $or: [{ expiresAt: null }, { expiresAt: { $gt: new Date() } }],
+          ...active,
         }).populate("bannedBy", "username")
       : null,
+    AccountBan.findOne({ user: playerId, ...active }).populate("bannedBy", "username"),
   ]);
+  const ban = accountBan || phoneBan;
 
   const counts = { total: 0, pending: 0, dismissed: 0, warned: 0, banned: 0 };
   for (const { _id, count } of statuses) {
@@ -227,32 +231,19 @@ exports.resolveReport = async (req, res) => {
         .catch((err) => console.error("Warn notification error:", err));
     }
 
-    // BAN / TEMP-BLOCK: create or refresh a device ban (optionally time-limited)
+    // BAN / TEMP-BLOCK: the account and its phones (optionally time-limited)
     if (action === "banned") {
-      const reportedUser = await User.findById(report.reportedPlayer);
-      // Normalize to match ban enforcement (socket.io + auth use trim().toLowerCase())
-      const normalizedId = reportedUser?.deviceId?.trim().toLowerCase();
-      if (!normalizedId) {
+      if (!(await User.exists({ _id: report.reportedPlayer }))) {
         return res.status(409).json({
           success: false,
-          message: reportedUser
-            ? "Not banned: this player has no device ID saved. The report is still open."
-            : "Not banned: this account was deleted. The report is still open.",
+          message: "Not banned: this account was deleted. The report is still open.",
         });
       }
-      await BannedDevice.findOneAndUpdate(
-        { deviceId: normalizedId },
-        {
-          $set: {
-            deviceId: normalizedId,
-            reason: adminNote || `Banned via report: ${report.reason}`,
-            bannedBy: req.admin.id,
-            expiresAt: expiresAt ? new Date(expiresAt) : null,
-          },
-        },
-        { upsert: true, new: true, setDefaultsOnInsert: true }
-      );
-      kickBanned(req, normalizedId, expiresAt);
+      await banAccount(req.app.get("io"), report.reportedPlayer, {
+        reason: adminNote || `Banned via report: ${report.reason}`,
+        expiresAt,
+        by: req.admin.id,
+      });
     }
 
     report.status = action;

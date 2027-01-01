@@ -23,6 +23,7 @@ const parseGoogleClientIds = () => {
 module.exports = {
   env: process.env.NODE_ENV,
   port: process.env.PORT || 3000,
+  host: process.env.HOST || (process.env.NODE_ENV === "production" ? "127.0.0.1" : undefined),
   mongo: {
     uri: process.env.MONGO_URI,
     options: {

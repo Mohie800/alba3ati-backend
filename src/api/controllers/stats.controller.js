@@ -3,6 +3,8 @@ const User = require("../models/user.model");
 const Room = require("../models/room.model");
 const Contact = require("../models/contact.model");
 const BannedDevice = require("../models/bannedDevice.model");
+const AccountBan = require("../models/accountBan.model");
+const { accountBan, forgetDevices } = require("../services/accountBan.service");
 const Report = require("../models/report.model");
 const NameChangeLog = require("../models/nameChangeLog.model");
 const DailyStats = require("../models/dailyStats.model");
@@ -135,10 +137,11 @@ exports.getPlayers = async (req, res) => {
         }).select("deviceId")
       : [];
     const bannedSet = new Set(banned.map((b) => b.deviceId));
-    const rows = players.map((p) => ({
+    const accountBans = await Promise.all(players.map((p) => accountBan(p._id)));
+    const rows = players.map((p, i) => ({
       ...p.toObject(),
       presence: presenceService.getPresence(p._id),
-      isBanned: !!p.deviceId && bannedSet.has(p.deviceId.toLowerCase()),
+      isBanned: !!accountBans[i] || (!!p.deviceId && bannedSet.has(p.deviceId.toLowerCase())),
     }));
 
     res.json({
@@ -207,7 +210,7 @@ exports.getPlayerDetail = async (req, res) => {
         .json({ success: false, message: "Player not found" });
     }
 
-    const [games, ban, presence, referrer, referred] = await Promise.all([
+    const [games, phoneBan, presence, referrer, referred, ownBan] = await Promise.all([
       Room.find({ "players.player": req.params.id })
         .select("roomId status players roundNumber createdAt")
         .sort({ createdAt: -1 })
@@ -226,7 +229,12 @@ exports.getPlayerDetail = async (req, res) => {
         .select("_id name createdAt referralStatus")
         .sort({ createdAt: -1 })
         .limit(100),
+      AccountBan.findOne({
+        user: player._id,
+        $or: [{ expiresAt: null }, { expiresAt: { $gt: new Date() } }],
+      }).select("status reason bannedAt expiresAt"),
     ]);
+    const ban = ownBan || phoneBan;
 
     res.json({
       success: true,
@@ -425,6 +433,8 @@ exports.deletePlayer = async (req, res) => {
       }),
       CoinTransaction.deleteMany({ user: req.params.id }),
       require("../game/gameRecord.game").forgetPlayer(req.params.id),
+      forgetDevices(req.params.id),
+      AccountBan.deleteOne({ user: req.params.id }),
     ]);
 
     res.json({ success: true, message: "Player deleted" });
