@@ -1,4 +1,5 @@
 const express = require("express");
+const rateLimit = require("express-rate-limit");
 const router = express.Router();
 const adminAuth = require("../middleware/adminAuth");
 const adminController = require("../controllers/admin.controller");
@@ -22,7 +23,16 @@ const savedReplyController = require("../controllers/savedReply.admin.controller
 const upload = require("../middleware/upload");
 
 // Public
-router.post("/login", adminController.login);
+const loginLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 10,
+  // Only failed logins count, per IP.
+  skipSuccessfulRequests: true,
+  message: { success: false, message: "Too many login attempts. Try again in 15 minutes." },
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+router.post("/login", loginLimiter, adminController.login);
 
 // Protected
 router.get("/profile", adminAuth, adminController.getProfile);

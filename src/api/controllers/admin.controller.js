@@ -1,7 +1,6 @@
 const bcrypt = require("bcrypt");
-const jwt = require("jsonwebtoken");
 const Admin = require("../models/admin.model");
-const config = require("../../config/config");
+const { signAdminToken } = require("../services/adminToken.service");
 
 exports.login = async (req, res) => {
   try {
@@ -9,6 +8,10 @@ exports.login = async (req, res) => {
 
     if (!username || !password) {
       return res.status(400).json({ success: false, message: "Username and password required" });
+    }
+
+    if (typeof username !== "string" || typeof password !== "string") {
+      return res.status(400).json({ success: false, message: "Invalid username or password" });
     }
 
     const admin = await Admin.findOne({ username });
@@ -21,7 +24,7 @@ exports.login = async (req, res) => {
       return res.status(401).json({ success: false, message: "Invalid credentials" });
     }
 
-    const token = jwt.sign({ adminId: admin._id }, config.jwtSecret, { expiresIn: "7d" });
+    const token = signAdminToken(admin);
 
     res.json({
       success: true,
