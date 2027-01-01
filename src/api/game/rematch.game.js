@@ -8,7 +8,9 @@ const {
 } = require("./timer.game");
 const { withRoomLock } = require("./roomLock");
 const { PLAYER_POPULATE, pidOf, hasPlayer } = require("./roomUtils");
-const { seatSocket } = require("./roomMembership");
+const { seatSocket, getPlayerSockets, socketsIn } = require("./roomMembership");
+const { freeSeat, watcherSockets } = require("./seats.game");
+const { refreshSecondRoom } = require("./secondRoom.game");
 const { markDealt } = require("./gameRecord.game");
 const { clearAllGracePeriodsForRoom } = require("./disconnect.game");
 const { getBlockedIds } = require("../services/friendship.service");
@@ -75,6 +77,9 @@ const startRematch = lockedByRoom(async (io, socket, { roomId }) => {
 
     setPhase(room, "rematch", REMATCH_TIME);
     room.rematchAccepted = [socket.playerId]; // Host auto-accepts
+    room.rematchQueue = [];
+    const wasWaiting = room.secondRoomIds.includes(socket.playerId);
+    room.secondRoomIds = room.secondRoomIds.filter((id) => id !== socket.playerId);
     await room.save();
 
     io.to(roomId).emit("rematchStarted", {
@@ -84,6 +89,7 @@ const startRematch = lockedByRoom(async (io, socket, { roomId }) => {
 
     // The phase timer runs rematchTimeout at the deadline (also after a restart).
     startPhaseTimer(io, room);
+    if (wasWaiting) await refreshSecondRoom(io, roomId);
   } catch (error) {
     console.error("[Rematch] Error starting rematch:", error);
   }
@@ -113,12 +119,15 @@ const acceptRematch = lockedByRoom(async (io, socket, { roomId }) => {
     }
 
     room.rematchAccepted.push(playerId);
+    const wasWaiting = room.secondRoomIds.includes(playerId);
+    room.secondRoomIds = room.secondRoomIds.filter((id) => id !== playerId);
     await room.save();
 
     io.to(roomId).emit("rematchUpdate", {
       acceptedIds: room.rematchAccepted,
       room,
     });
+    if (wasWaiting) await refreshSecondRoom(io, roomId);
   } catch (error) {
     console.error("[Rematch] Error accepting rematch:", error);
   }
@@ -130,7 +139,8 @@ const acceptRematch = lockedByRoom(async (io, socket, { roomId }) => {
  * Converts the caller from a spectator (lives in `room.spectators`, listen-only)
  * into a real player (in `room.players`) who auto-accepts the rematch. Once in
  * `room.players` + `rematchAccepted` with a live socket, the existing
- * begin/timeout logic includes them with no further changes.
+ * begin/timeout logic includes them with no further changes. With every seat
+ * held they queue instead, and get the first one that frees up.
  *
  * Returns the joined userId on success, otherwise undefined.
  */
@@ -152,46 +162,71 @@ const joinRematch = lockedByRoom(async (io, socket, { roomId }) => {
       return;
     }
 
-    // Capacity guard — mirrors the joinRoom cap (socket.io.js).
-    if (room.players.length >= maxPlayersFor(room)) {
-      socket.emit("rematchError", { message: "الغرفة ممتلئة" });
+    if (!freeSeat(io, room)) {
+      if (!room.rematchQueue.includes(userId)) {
+        room.rematchQueue.push(userId);
+        await room.save();
+      }
+      io.to(roomId).emit("rematchUpdate", { acceptedIds: room.rematchAccepted, room });
       return;
     }
 
-    // Convert: pull from spectators, push to players, auto-accept.
-    room.spectators = room.spectators.filter(
-      (s) => s.user?.toString() !== userId,
-    );
-    room.players.push({ player: userId });
-    if (!room.rematchAccepted.includes(userId)) {
-      room.rematchAccepted.push(userId);
-    }
-    await room.save();
-
-    // Out of read-only spectator mode; also counted in activePlayers/presence.
-    await seatSocket(io, socket, roomId, userId);
-
-    const updated = await room.populate(PLAYER_POPULATE);
-
-    // Everyone refreshes the player list + accepted list + spectator count.
-    io.to(roomId).emit("rematchUpdate", {
-      acceptedIds: updated.rematchAccepted,
-      room: updated,
-    });
-    io.to(roomId).emit("spectatorCountChanged", {
-      roomId,
-      count: updated.spectators?.length || 0,
-    });
-
-    // Tell the joiner specifically to flip out of spectator mode (the client
-    // uses this to re-request a LiveKit token with publish rights).
-    socket.emit("rematchJoined", { room: updated });
-
+    await seatWatchers(io, room, [userId]);
+    await refreshSecondRoom(io, roomId);
     return userId;
   } catch (error) {
     console.error("[Rematch] Error joining rematch:", error);
   }
 });
+
+// Gives people a seat in the rematch, as if they accepted it. The caller made sure they fit.
+const seatWatchers = async (io, room, userIds) => {
+  const { roomId } = room;
+  const seated = (id) => userIds.includes(String(id));
+  room.spectators = room.spectators.filter((s) => !seated(s.user));
+  room.rematchQueue = room.rematchQueue.filter((id) => !seated(id));
+  room.secondRoomIds = room.secondRoomIds.filter((id) => !seated(id));
+  for (const id of userIds) {
+    room.players.push({ player: id });
+    if (!room.rematchAccepted.includes(id)) room.rematchAccepted.push(id);
+  }
+  await room.save();
+  await room.populate(PLAYER_POPULATE);
+
+  const joined = [];
+  for (const id of userIds) {
+    const socket = watcherSockets(io, roomId).filter((s) => s.playerId === id).pop();
+    if (!socket) continue;
+    // Out of read-only spectator mode; also counted in activePlayers/presence.
+    await seatSocket(io, socket, roomId, id);
+    joined.push(socket);
+  }
+  // Flips the client out of spectator mode (it asks for a LiveKit token with publish rights).
+  // Before the room update: a watcher no longer in the queue would be asked again.
+  for (const socket of joined) socket.emit("rematchJoined", { room });
+  io.to(roomId).emit("rematchUpdate", { acceptedIds: room.rematchAccepted, room });
+  io.to(roomId).emit("spectatorCountChanged", { roomId, count: room.spectators.length });
+};
+
+// Queued watchers who are still here and not blocked by the host, in order.
+const waitingWatchers = async (io, room) => {
+  if (!room.rematchQueue.length) return [];
+  const here = new Set(watcherSockets(io, room.roomId).map((s) => s.playerId));
+  const blocked = await blockedByHost(room);
+  return room.rematchQueue.filter((id) => here.has(id) && !blocked.has(id) && !hasPlayer(room, id));
+};
+
+/** A seat may have freed up after the game: the first in line takes it. Under the room lock, on a saved room. */
+const seatFreed = async (io, room) => {
+  if (room.gamePhase === "rematch") {
+    io.to(room.roomId).emit("rematchUpdate", { acceptedIds: room.rematchAccepted, room });
+    for (const id of await waitingWatchers(io, room)) {
+      if (!freeSeat(io, room)) break;
+      await seatWatchers(io, room, [id]);
+    }
+  }
+  await refreshSecondRoom(io, room.roomId);
+};
 
 /**
  * Get connected (non-spectator) player IDs in a socket room.
@@ -222,13 +257,14 @@ const beginRematch = lockedByRoom(async (io, socket, { roomId }) => {
     if (room.isQuickPlay && room.rematchAccepted[0] !== socket.playerId) return;
 
     const eligibleIds = await getEligibleIds(io, room);
+    const queued = await queuedFor(io, room, eligibleIds);
 
-    if (!hasEnoughPlayers(room, eligibleIds.length)) {
+    if (!hasEnoughPlayers(room, eligibleIds.length + queued.length)) {
       socket.emit("rematchError", { message: "عدد اللاعبين غير كافي" });
       return;
     }
 
-    await launchRematch(io, room, eligibleIds);
+    await launchRematch(io, room, eligibleIds, queued);
   } catch (error) {
     console.error("[Rematch] Error beginning rematch:", error);
   }
@@ -236,9 +272,11 @@ const beginRematch = lockedByRoom(async (io, socket, { roomId }) => {
 
 // Starts the next game with `eligibleIds`. The rematch timer is cleared only
 // after the new state is saved, so a failed save can't strand the room.
-const launchRematch = async (io, room, eligibleIds) => {
+const launchRematch = async (io, room, eligibleIds, queued) => {
   const roomId = room.roomId;
   room.players = room.players.filter((p) => eligibleIds.includes(pidOf(p)));
+  if (queued.length) await seatWatchers(io, room, queued);
+  await keepWatching(io, room);
   resetRoomForRematch(room);
 
   if (room.isQuickPlay) {
@@ -252,6 +290,28 @@ const launchRematch = async (io, room, eligibleIds) => {
     io.to(roomId).emit("rematchBegin", { room });
   }
   clearRematchTimer(roomId);
+  await refreshSecondRoom(io, roomId);
+};
+
+// Players of the last game waiting for a second room watch the new one meanwhile. The caller saves.
+const keepWatching = async (io, room) => {
+  for (const id of room.secondRoomIds) {
+    if (hasPlayer(room, id)) continue;
+    for (const socket of getPlayerSockets(io, room.roomId, id)) {
+      await seatSocket(io, socket, room.roomId, id, { spectator: true });
+      if (!room.spectators.some((s) => String(s.user) === id)) room.spectators.push({ user: id });
+    }
+  }
+};
+
+// Who fills the seats of players who didn't accept: watchers in line, then people waiting for a
+// second room, so nobody waits for one while this game has a seat.
+const queuedFor = async (io, room, eligibleIds) => {
+  const blocked = await blockedByHost(room);
+  const here = new Set(socketsIn(io, room.roomId).map((s) => s.playerId));
+  const waiting = room.secondRoomIds.filter((id) => here.has(id) && !eligibleIds.includes(id) && !blocked.has(id));
+  const line = [...new Set([...(await waitingWatchers(io, room)), ...waiting])];
+  return line.slice(0, Math.max(0, maxPlayersFor(room) - eligibleIds.length));
 };
 
 /**
@@ -266,10 +326,11 @@ const rematchTimeout = async (io, roomId) => {
     }
 
     const eligibleIds = await getEligibleIds(io, room);
+    const queued = await queuedFor(io, room, eligibleIds);
 
-    if (hasEnoughPlayers(room, eligibleIds.length)) {
+    if (hasEnoughPlayers(room, eligibleIds.length + queued.length)) {
       // Auto-begin with accepted + connected players
-      await launchRematch(io, room, eligibleIds);
+      await launchRematch(io, room, eligibleIds, queued);
     } else {
       // Not enough players, close room
       room.status = "ended";
@@ -301,6 +362,7 @@ const resetRoomForRematch = (room) => {
   room.roundNumber = 1;
   room.votes = [];
   room.rematchAccepted = [];
+  room.rematchQueue = [];
   if (room.hella) {
     room.hella.chores = [];
     room.hella.bodies = [];
@@ -402,6 +464,7 @@ module.exports = {
   startRematch,
   acceptRematch,
   joinRematch,
+  seatFreed,
   beginRematch,
   clearRematchTimer,
   getRematchRemainingTime,

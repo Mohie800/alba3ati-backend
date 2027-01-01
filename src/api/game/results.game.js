@@ -17,6 +17,16 @@ const startVotingPhase = async (io, roomId) => {
   await advanceToVoting(io, room, { emitTimerEnds: false });
 };
 
+// The host left during the game: someone else has to be able to offer the rematch.
+const replaceLostHost = async (io, room) => {
+  const { passHost, announceHost, hostIsHere } = require("./host.game");
+  const { isPlayerInGracePeriod } = require("./disconnect.game");
+  if (room.isQuickPlay || hostIsHere(io, room) || isPlayerInGracePeriod(room.host, room.roomId)) return;
+  if (!(await passHost(io, room))) return;
+  await room.save();
+  announceHost(io, room);
+};
+
 // Ends the game with `win` in one save. Room populated, under the room lock.
 const finishGame = async (io, room, win, endedBy) => {
   const roomId = room.roomId;
@@ -41,6 +51,7 @@ const finishGame = async (io, room, win, endedBy) => {
   if (!scripted.length) recordGameEnd(room, win);
   io.to(roomId).emit("gameOver", { room, win, coinRewards });
   if (room.mode === "hella") require("./hella/phases.game").onGameOver(roomId);
+  await replaceLostHost(io, room);
 };
 
 // Runs under the room lock after night results (voted=false) or vote results

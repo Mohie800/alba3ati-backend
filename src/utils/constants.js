@@ -53,6 +53,8 @@ exports.QUICK_PLAY_DISCUSSION_TIME = 180; // 3 minutes in seconds
 
 // Spectators
 exports.MAX_SPECTATORS = 20;
+// Sign-ups that open a second room: the fewest players either mode starts with.
+exports.SECOND_ROOM_MIN = 5;
 
 // Player IDs allowed to bypass maintenance mode (admin/dev accounts).
 exports.MAINTENANCE_BYPASS_USER_IDS = new Set([

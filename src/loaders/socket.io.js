@@ -43,9 +43,11 @@ const {
 const { getRemainingTime, timerPayload } = require("../api/game/timer.game");
 const {
   leaveRoom,
+  leaveCurrentRoom: leaveCurrent,
   publicRoom,
   leaveSpectator,
 } = require("../api/controllers/room.controller");
+const secondRoom = require("../api/game/secondRoom.game");
 const { updateRoomSettings } = require("../api/game/roomSettings.game");
 const { socketAuth, socketPlayerId, actorOf } = require("../api/middleware/userAuth");
 const {
@@ -187,6 +189,7 @@ module.exports = (server) => {
   // Initialize chat namespace
   initChat(io);
   initHella(io);
+  secondRoom.init(io, handleJoinRoom);
 
   // Rooms from a previous run are resumed by recoverActiveRooms (app.js),
   // which runs before the server accepts connections.
@@ -252,19 +255,15 @@ module.exports = (server) => {
     return true;
   }
 
-  // Leave whatever room this socket is seated in, the same way "home" does.
-  async function leaveCurrentRoom(socket) {
-    const roomId = socket.gameRoomId;
-    if (!roomId) return;
-    const wasSpectator = socket.isSpectator;
-    socket.gameRoomId = null;
-    socket.isSpectator = false;
-    presenceService.refreshSocket(socket);
-    if (wasSpectator) {
-      await leaveSpectator(io, socket, roomId, socket.playerId);
-    } else {
-      await leaveRoom(io, socket, roomId, socket.playerId, true);
-    }
+  const leaveCurrentRoom = (socket) => leaveCurrent(io, socket);
+
+  // Reconnecting to a room they were just moved out of: put them in the second room. True if so.
+  async function resumeInSecondRoom(socket, roomId, playerId) {
+    const target = await secondRoom.movedTo(io, roomId, playerId);
+    if (!target) return false;
+    socket.emit("secondRoomMoved", { room: target });
+    await withRoomLock(target.roomId, () => handleJoinRoom(socket, target.roomId, playerId));
+    return true;
   }
 
   // Player already in `room.players`: reconnect after a drop, rejoin after
@@ -306,6 +305,7 @@ module.exports = (server) => {
       if (wasInWaitingGrace && room.isQuickPlay) await evaluateCountdown(io, roomId);
     }
     io.to(roomId).emit("playerJoined", room);
+    if (room.status === "playing") await secondRoom.refreshSecondRoom(io, roomId);
   }
 
   async function handleJoinRoom(socket, roomId, playerId) {
@@ -487,6 +487,7 @@ module.exports = (server) => {
           if (socket.gameRoomId && socket.gameRoomId !== roomId) {
             await leaveCurrentRoom(socket);
           }
+          if (await resumeInSecondRoom(socket, roomId, String(player))) return;
           await withRoomLock(roomId, () =>
             handleJoinRoom(socket, roomId, String(player)),
           );
@@ -519,6 +520,7 @@ module.exports = (server) => {
           if (socket.gameRoomId && socket.gameRoomId !== roomId) {
             await leaveCurrentRoom(socket);
           }
+          if (await resumeInSecondRoom(socket, roomId, userId)) return;
 
           await withRoomLock(roomId, async () => {
             const room = await Room.findOne({ roomId }).populate(PLAYER_POPULATE);
@@ -582,6 +584,7 @@ module.exports = (server) => {
               roomId,
               count: updatedRoom.spectators?.length || 0,
             });
+            await secondRoom.refreshSecondRoom(io, roomId);
           });
         } catch (err) {
           console.error("[spectateRoom] error:", err);
@@ -678,7 +681,7 @@ module.exports = (server) => {
 
         if (roomId) {
           const leaving = wasSpectator
-            ? leaveSpectator(io, socket, roomId, playerId)
+            ? leaveSpectator(io, socket, roomId, playerId, false)
             : leaveRoom(io, socket, roomId, playerId, false);
           leaving.catch((err) => console.error("[disconnect] leave failed:", err));
         }
@@ -869,6 +872,23 @@ module.exports = (server) => {
         console.error("[rematchJoin] error:", err);
       }
     });
+
+    // Second room sign-up: watchers and, after a game, players. Answers { ok, reason }.
+    const secondRoomEvent = (event, run) =>
+      socket.on(event, (arg, ack) =>
+        inRoomQueue(socket, async () => {
+          const reply = typeof ack === "function" ? ack : () => {};
+          if (!socket.connected || !consumeActionToken(socket.id)) return reply({ ok: false, reason: "rate_limited" });
+          try {
+            reply(await run(io, socket, arg && arg.roomId));
+          } catch (err) {
+            console.error(`[${event}] error:`, err);
+            reply({ ok: false, reason: "error" });
+          }
+        }),
+      );
+    secondRoomEvent("secondRoomJoin", secondRoom.joinSecondRoom);
+    secondRoomEvent("secondRoomCancel", secondRoom.cancelSecondRoom);
     //............................................................
   });
 

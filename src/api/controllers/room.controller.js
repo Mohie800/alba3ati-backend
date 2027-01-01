@@ -22,11 +22,16 @@ const {
   unseatSocket,
 } = require("../game/roomMembership");
 const { leaveChat } = require("../services/chat.service");
+const presence = require("../services/presence.service");
+const { seatFreed } = require("../game/rematch.game");
+const { passHost, announceHost } = require("../game/host.game");
+const { refreshSecondRoom } = require("../game/secondRoom.game");
 
 const setActivePlayers = (roomId, count) =>
   Room.updateOne({ roomId }, { $set: { activePlayers: count } });
 
-const leaveSpectator = (io, socket, roomId, userId) => {
+// A dropped connection keeps the watcher's place in line; leaving on purpose gives it up.
+const leaveSpectator = (io, socket, roomId, userId, intentional = true) => {
   socket.leave(roomId);
   leaveChat(io, socket, roomId);
   if (!userId) return Promise.resolve();
@@ -34,7 +39,12 @@ const leaveSpectator = (io, socket, roomId, userId) => {
     try {
       const updated = await Room.findOneAndUpdate(
         { roomId },
-        { $pull: { spectators: { user: userId } } },
+        {
+          $pull: {
+            spectators: { user: userId },
+            ...(intentional && { rematchQueue: userId, secondRoomIds: userId }),
+          },
+        },
         { new: true },
       );
       if (updated) {
@@ -42,6 +52,7 @@ const leaveSpectator = (io, socket, roomId, userId) => {
           roomId,
           count: updated.spectators.length,
         });
+        await refreshSecondRoom(io, roomId);
       }
     } catch (err) {
       console.error("[leaveSpectator] error:", err);
@@ -81,6 +92,7 @@ const leaveRoomLocked = async (io, roomId, playerId, intentional) => {
 
   const room = await Room.findOne({ roomId }).populate(PLAYER_POPULATE);
   if (!room || room.status === "ended") return;
+  let newHost = false;
 
   if (room.status === "waiting") {
     // Quick play rooms: no host privileges
@@ -103,10 +115,10 @@ const leaveRoomLocked = async (io, roomId, playerId, intentional) => {
     }
 
     if (playerId) {
-      // If the host leaves, end the room and kick everyone
+      // The next player takes over; the room ends only when nobody is left.
       if (room.host === playerId) {
-        await endRoom(io, room);
-        return;
+        newHost = await passHost(io, room);
+        if (!newHost) return endRoom(io, room);
       }
       room.players = room.players.filter((p) => pidOf(p) !== playerId);
     }
@@ -115,13 +127,13 @@ const leaveRoomLocked = async (io, roomId, playerId, intentional) => {
       room.gamePhase === "gameOver" || room.gamePhase === "rematch";
 
     if (intentional && isPostGame) {
-      // Host leaving during gameOver/rematch closes the room (non-quick-play only)
       if (room.host === playerId && !room.isQuickPlay) {
-        await endRoom(io, room);
-        return;
+        newHost = await passHost(io, room);
+        if (!newHost) return endRoom(io, room);
       }
-      // Non-host (or quick play host): they'll be excluded from the rematch
-      // since they won't be connected.
+      // Their seat goes to a waiting watcher.
+      room.rematchAccepted = room.rematchAccepted.filter((id) => id !== playerId);
+      room.secondRoomIds = room.secondRoomIds.filter((id) => id !== playerId);
     } else if (intentional) {
       // Intentional mid-game leave (player went home): no reconnect window.
       cancelGracePeriod(io, roomId, playerId);
@@ -148,8 +160,24 @@ const leaveRoomLocked = async (io, roomId, playerId, intentional) => {
 
   await room.save();
   // Notify remaining players so their UI updates
-  io.to(roomId).emit("playerLeft", room);
+  if (newHost) announceHost(io, room);
+  else io.to(roomId).emit("playerLeft", room);
   if (room.status === "waiting" && room.isPublic) broadcastRoomsUpdate(io);
+  if (room.status !== "playing") return;
+  if (isPostGame && intentional) await seatFreed(io, room);
+  else await refreshSecondRoom(io, roomId);
+};
+
+// Leave whatever room this socket is seated in, the same way "home" does.
+const leaveCurrentRoom = async (io, socket) => {
+  const roomId = socket.gameRoomId;
+  if (!roomId) return;
+  const wasSpectator = socket.isSpectator;
+  socket.gameRoomId = null;
+  socket.isSpectator = false;
+  presence.refreshSocket(socket);
+  if (wasSpectator) await leaveSpectator(io, socket, roomId, socket.playerId);
+  else await leaveRoom(io, socket, roomId, socket.playerId, true);
 };
 
 // Account deletion: take the user out of every active room first, while their
@@ -201,6 +229,7 @@ const publicRoom = (io, socket, { roomId, isPublic } = {}) => {
 module.exports = {
   getActiveRooms,
   leaveRoom,
+  leaveCurrentRoom,
   publicRoom,
   leaveSpectator,
   removeUserFromActiveRooms,

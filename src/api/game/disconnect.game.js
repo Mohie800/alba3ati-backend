@@ -113,10 +113,21 @@ const handleGracePeriodExpiry = async (io, roomId, playerId) => {
     if (!room || room.status !== "playing") return;
 
     // During gameOver/rematch, don't mark players dead or resolve phases
-    if (room.gamePhase === "gameOver" || room.gamePhase === "rematch") return;
+    if (room.gamePhase === "gameOver" || room.gamePhase === "rematch") {
+      const { passHost, announceHost } = require("./host.game");
+      if (!room.isQuickPlay && room.host === String(playerId) && (await passHost(io, room))) {
+        await room.save();
+        announceHost(io, room);
+      }
+      await require("./rematch.game").seatFreed(io, room);
+      return;
+    }
 
     const player = findPlayer(room, playerId);
-    if (!player || player.status === "dead") return;
+    if (!player || player.status === "dead") {
+      await require("./secondRoom.game").refreshSecondRoom(io, roomId);
+      return;
+    }
 
     player.status = "dead";
     player.playStatus = "done";
@@ -132,6 +143,7 @@ const handleGracePeriodExpiry = async (io, roomId, playerId) => {
     );
 
     await resolvePhaseIfReady(io, room);
+    await require("./secondRoom.game").refreshSecondRoom(io, roomId);
   } catch (error) {
     console.error("[Disconnect] Error handling grace period expiry:", error);
   }
@@ -235,8 +247,11 @@ const handleWaitingGracePeriodExpiry = async (io, roomId, playerId) => {
 
     const wasHost = room.host === String(playerId);
 
-    if (wasHost) {
-      // Host's grace period expired — end the room and kick everyone
+    const { passHost, announceHost } = require("./host.game");
+    const newHost = wasHost && (await passHost(io, room));
+
+    if (wasHost && !newHost) {
+      // Nobody is left to take over — end the room
       clearAllGracePeriodsForRoom(roomId);
       const { cancelTimer } = require("../game/timer.game");
       cancelTimer(roomId);
@@ -261,7 +276,8 @@ const handleWaitingGracePeriodExpiry = async (io, roomId, playerId) => {
       await room.save();
     } else {
       await room.save();
-      io.to(roomId).emit("playerLeft", room);
+      if (newHost) announceHost(io, room);
+      else io.to(roomId).emit("playerLeft", room);
     }
 
     broadcastRoomsUpdate(io);

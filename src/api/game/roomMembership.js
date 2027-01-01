@@ -63,6 +63,7 @@ const takeOverSeat = (io, socket, roomId, playerId) => {
 };
 
 module.exports = {
+  socketsIn,
   getPlayerSocketCount,
   getSeatedCount,
   getPlayerSockets,

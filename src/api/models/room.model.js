@@ -123,6 +123,9 @@ const RoomSchema = new mongoose.Schema(
     wadAlzalatTargets: [{ player: { type: String }, target: { type: String } }],
     wadAlzalatUsedBy: [{ type: String }],
     rematchAccepted: [{ type: String }],
+    rematchQueue: [{ type: String }], // watchers waiting for a rematch seat, in order
+    secondRoomIds: [{ type: String }], // signed up for a second room, in order
+    secondRoomId: { type: String, default: null }, // the last one opened from here
     spectators: [
       {
         user: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
