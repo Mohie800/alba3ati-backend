@@ -62,6 +62,7 @@ const startHellaGame = (io, socket, roomId, force = false) =>
     const room = await Room.findOne({ roomId }).populate(PLAYER_POPULATE);
     if (!room || room.status !== "waiting" || room.mode !== "hella") return;
     if (socket.playerId && room.host !== socket.playerId) return;
+    if (await require("../../services/maintenance.service").refuseForMaintenance(socket, room.host)) return;
     const real = room.players.filter((p) => p.player);
     if (real.length < R.HELLA_MIN_PLAYERS && room.host !== DEV_HOST && !config.hellaDevBots) {
       socket.emit("startGameError", { message: `الحلة تحتاج ${R.HELLA_MIN_PLAYERS} لاعبين على الأقل` });

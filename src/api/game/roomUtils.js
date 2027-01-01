@@ -5,7 +5,7 @@
 const PLAYER_POPULATE = {
   path: "players.player",
   select:
-    "-email -googleId -appleId -appleRefreshToken -deviceId -tokenVersion -expoPushToken -coins -ownedFrames -ownedNameColors -ownedProfilePictures -ownedHellaItems -ownedRoles -notificationPreferences -friendCount -draws -xpDay -xpBackfilled",
+    "-email -googleId -appleId -appleRefreshToken -deviceId -tokenVersion -expoPushToken -coins -ownedFrames -ownedNameColors -ownedProfilePictures -ownedHellaItems -ownedRoles -notificationPreferences -friendCount -draws -xpDay -xpBackfilled -leaveWait",
 };
 
 // Player id as a string, whether `player` is populated, a raw ObjectId, or

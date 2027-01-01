@@ -81,6 +81,12 @@ const userSchema = new mongoose.Schema({
     earned: { type: Number, default: 0 },
     won: { type: Boolean, default: false },
   },
+  // Leaving الحلة games while alive (services/leaveWait.service.js). Private.
+  leaveWait: {
+    day: { type: String },
+    count: { type: Number },
+    until: { type: Date },
+  },
   xpBackfilled: { type: Number }, // XP given once for games before levels existed
   stats: {
     gamesPlayed: { type: Number, default: 0 },

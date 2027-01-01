@@ -8,6 +8,8 @@ const { seatHolder, watcherSockets } = require("./seats.game");
 const { startWaitingGracePeriod, cancelWaitingGracePeriod, isPlayerInGracePeriod } = require("./disconnect.game");
 const { broadcastRoomsUpdate } = require("./roomsList");
 const { getBlockPartners, blockDirection } = require("../services/friendship.service");
+const { refusal } = require("../services/leaveWait.service");
+const { maintenanceFor, refuseForMaintenance } = require("../services/maintenance.service");
 const { maxPlayersFor, SECOND_ROOM_MIN } = require("../../utils/constants");
 
 const POST_GAME = new Set(["gameOver", "rematch"]);
@@ -55,7 +57,7 @@ const refreshSecondRoom = (io, roomId) =>
     const room = await Room.findOne({ roomId });
     if (!room || room.status !== "playing" || room.isQuickPlay) return;
     let state = await stateOf(io, room);
-    if (!state.openRoomId && state.offered && state.ids.length >= SECOND_ROOM_MIN) {
+    if (!state.openRoomId && state.offered && state.ids.length >= SECOND_ROOM_MIN && !(await maintenanceFor(room.host))) {
       await openSecondRoom(io, room, state.ids);
       state = await stateOf(io, room);
     }
@@ -163,6 +165,9 @@ const joinSecondRoom = (io, socket, roomId) =>
     if (!room || room.status !== "playing" || room.isQuickPlay || !mayJoin(room, userId)) {
       return { ok: false, reason: "not_allowed" };
     }
+    if (await refuseForMaintenance(socket, userId)) return { ok: false, reason: "maintenance" };
+    const wait = await refusal(userId);
+    if (wait) return { ok: false, reason: "leave_wait", ...wait };
     const state = await stateOf(io, room);
     if (state.openRoomId) {
       const refused = await takeOpenSeat(state.openRoomId, userId);

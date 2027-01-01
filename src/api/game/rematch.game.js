@@ -11,6 +11,8 @@ const { PLAYER_POPULATE, pidOf, hasPlayer } = require("./roomUtils");
 const { seatSocket, getPlayerSockets, socketsIn } = require("./roomMembership");
 const { freeSeat, watcherSockets } = require("./seats.game");
 const { refreshSecondRoom } = require("./secondRoom.game");
+const { refusal } = require("../services/leaveWait.service");
+const { maintenanceFor, refuseForMaintenance } = require("../services/maintenance.service");
 const { markDealt } = require("./gameRecord.game");
 const { releaseColors, reclaimColors } = require("./hella/colors.game");
 const { clearAllGracePeriodsForRoom } = require("./disconnect.game");
@@ -75,6 +77,7 @@ const startRematch = lockedByRoom(async (io, socket, { roomId }) => {
 
     // Only host can start rematch (in quick play, anyone can)
     if (!room.isQuickPlay && room.host !== socket.playerId) return;
+    if (await refuseForMaintenance(socket, socket.playerId)) return;
 
     setPhase(room, "rematch", REMATCH_TIME);
     room.rematchAccepted = [socket.playerId]; // Host auto-accepts
@@ -114,6 +117,7 @@ const acceptRematch = lockedByRoom(async (io, socket, { roomId }) => {
 
     // Idempotent
     if (room.rematchAccepted.includes(playerId)) return;
+    if (await refuseForMaintenance(socket, playerId)) return;
 
     if ((await blockedByHost(room)).has(playerId)) {
       socket.emit("rematchError", HOST_BLOCKED);
@@ -159,9 +163,16 @@ const joinRematch = lockedByRoom(async (io, socket, { roomId }) => {
 
     // Already a player? nothing to do.
     if (hasPlayer(room, userId)) return;
+    if (await refuseForMaintenance(socket, userId)) return;
 
     if ((await blockedByHost(room)).has(userId)) {
       socket.emit("rematchError", HOST_BLOCKED);
+      return;
+    }
+
+    const wait = await refusal(userId);
+    if (wait) {
+      socket.emit("rematchError", wait);
       return;
     }
 
@@ -258,6 +269,7 @@ const beginRematch = lockedByRoom(async (io, socket, { roomId }) => {
     if (!room.isQuickPlay && room.host !== socket.playerId) return;
     // In quick play, only the player who started rematch (first in acceptedIds) can begin
     if (room.isQuickPlay && room.rematchAccepted[0] !== socket.playerId) return;
+    if (await refuseForMaintenance(socket, socket.playerId)) return;
 
     const eligibleIds = await getEligibleIds(io, room);
     const queued = await queuedFor(io, room, eligibleIds);
@@ -330,17 +342,19 @@ const rematchTimeout = async (io, roomId) => {
 
     const eligibleIds = await getEligibleIds(io, room);
     const queued = await queuedFor(io, room, eligibleIds);
+    const maintenance = await maintenanceFor(room.host);
 
-    if (hasEnoughPlayers(room, eligibleIds.length + queued.length)) {
+    if (!maintenance && hasEnoughPlayers(room, eligibleIds.length + queued.length)) {
       // Auto-begin with accepted + connected players
       await launchRematch(io, room, eligibleIds, queued);
     } else {
-      // Not enough players, close room
+      // Not enough players or maintenance, close room
       room.status = "ended";
       await room.save();
       clearRematchTimer(roomId);
       clearAllGracePeriodsForRoom(roomId);
       cancelTimer(roomId);
+      if (maintenance) io.to(roomId).emit("maintenanceMode", maintenance);
       io.to(roomId).emit("roomClosed", { reason: "rematchTimeout" });
     }
   } catch (error) {

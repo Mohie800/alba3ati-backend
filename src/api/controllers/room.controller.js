@@ -14,7 +14,7 @@ const { QUICK_PLAY_GRACE_PERIOD } = require("../../utils/constants");
 const { clearRematchTimer } = require("../game/rematch.game");
 const { releaseColors } = require("../game/hella/colors.game");
 const { withRoomLock } = require("../game/roomLock");
-const { PLAYER_POPULATE, pidOf } = require("../game/roomUtils");
+const { PLAYER_POPULATE, pidOf, findPlayer } = require("../game/roomUtils");
 const { getActiveRooms, broadcastRoomsUpdate } = require("../game/roomsList");
 const { maybeNotifyGameForming } = require("../services/gameFormingPush.service");
 const {
@@ -22,6 +22,7 @@ const {
   getPlayerSockets,
   unseatSocket,
 } = require("../game/roomMembership");
+const { recordLeave } = require("../services/leaveWait.service");
 const { leaveChat } = require("../services/chat.service");
 const presence = require("../services/presence.service");
 const { seatFreed } = require("../game/rematch.game");
@@ -74,15 +75,16 @@ const endRoom = async (io, room, { notify = true } = {}) => {
 };
 
 // All leave paths for a player, serialized per room.
-const leaveRoom = (io, socket, roomId, playerId, intentional = false) => {
+// quit: they pressed "leave" and confirmed, so it can cost them a wait (leaveWait.service.js).
+const leaveRoom = (io, socket, roomId, playerId, intentional = false, quit = false) => {
   socket.leave(roomId);
   leaveChat(io, socket, roomId);
   return withRoomLock(roomId, () =>
-    leaveRoomLocked(io, roomId, playerId ? String(playerId) : null, intentional),
+    leaveRoomLocked(io, roomId, playerId ? String(playerId) : null, intentional, quit),
   );
 };
 
-const leaveRoomLocked = async (io, roomId, playerId, intentional) => {
+const leaveRoomLocked = async (io, roomId, playerId, intentional, quit = false) => {
   const count = getPlayerSocketCount(io, roomId);
 
   // Still connected on another socket: a dropped duplicate isn't a leave.
@@ -140,6 +142,9 @@ const leaveRoomLocked = async (io, roomId, playerId, intentional) => {
       // Intentional mid-game leave (player went home): no reconnect window.
       cancelGracePeriod(io, roomId, playerId);
       await setActivePlayers(roomId, count);
+      if (quit && room.mode === "hella" && findPlayer(room, playerId)?.status === "alive") {
+        await recordLeave(playerId).catch((err) => console.error("[leaveWait] not saved:", err));
+      }
       await handleGracePeriodExpiry(io, roomId, playerId);
       return;
     } else {

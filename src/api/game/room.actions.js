@@ -8,6 +8,7 @@ const { roomToState } = require("./engine/adapter");
 const { broadcastRoomsUpdate } = require("./roomsList");
 const { setPhase } = require("./timer.game");
 const { logOf } = require("./gameRecord.game");
+const { refuseForMaintenance } = require("../services/maintenance.service");
 
 exports.startGame = async (io, socket, { roomId, force }) => {
   try {
@@ -20,6 +21,7 @@ exports.startGame = async (io, socket, { roomId, force }) => {
     }
     const actor = actorOf(socket);
     if (actor && String(room.host) !== actor) return;
+    if (await refuseForMaintenance(socket, room.host)) return;
     if (
       room.players.length <= 4 &&
       room.host.toString() !== "69c9ab1a6631e3885a13ed49"

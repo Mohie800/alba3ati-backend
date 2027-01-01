@@ -20,6 +20,7 @@ const { PLAYER_POPULATE, pidOf, hasPlayer } = require("./roomUtils");
 const { seatSocket, takeOverSeat } = require("./roomMembership");
 const { markDealt } = require("./gameRecord.game");
 const { broadcastRoomsUpdate } = require("./roomsList");
+const { maintenanceFor } = require("../services/maintenance.service");
 
 // Serializes matchmaking so two simultaneous requests can't each create a
 // room (one of them would be orphaned and never fill).
@@ -231,6 +232,13 @@ const autoStartQuickPlayGame = async (io, roomId) => {
     if (!room || room.status !== "waiting") return;
     // Someone may have left while the start was queued.
     if (room.players.length < QUICK_PLAY_MIN_PLAYERS) {
+      io.to(roomId).emit("quickPlayCountdownCanceled");
+      return;
+    }
+
+    const maintenance = await maintenanceFor(room.host);
+    if (maintenance) {
+      io.to(roomId).emit("maintenanceMode", maintenance);
       io.to(roomId).emit("quickPlayCountdownCanceled");
       return;
     }

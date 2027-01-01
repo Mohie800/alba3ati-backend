@@ -48,13 +48,13 @@ const {
   leaveSpectator,
 } = require("../api/controllers/room.controller");
 const secondRoom = require("../api/game/secondRoom.game");
+const leaveWait = require("../api/services/leaveWait.service");
 const { updateRoomSettings } = require("../api/game/roomSettings.game");
 const { pickColor } = require("../api/game/hella/colors.game");
 const { socketAuth, socketPlayerId, actorOf } = require("../api/middleware/userAuth");
 const {
   MAX_SPECTATORS,
   maxPlayersFor,
-  MAINTENANCE_BYPASS_USER_IDS,
 } = require("../utils/constants");
 const {
   cancelGracePeriod,
@@ -65,7 +65,6 @@ const {
 } = require("../api/game/disconnect.game");
 const initChat = require("../api/services/chat.service");
 const { initHella, registerMainHandlers, hellaCapable } = require("../api/game/hella/namespace.game");
-const AppSettings = require("../api/models/appSettings.model");
 const {
   findOrCreateQuickPlayRoom,
   evaluateCountdown,
@@ -88,13 +87,9 @@ const { broadcastRoomsUpdate } = require("../api/game/roomsList");
 const { maybeNotifyGameForming } = require("../api/services/gameFormingPush.service");
 const { seatSocket, takeOverSeat } = require("../api/game/roomMembership");
 const { inRoomQueue } = require("../api/game/roomQueue");
+const { refuseForMaintenance } = require("../api/services/maintenance.service");
 const { cleanStaleRooms } = require("../api/game/staleRooms");
 const { sweepEndedVoice } = require("../api/game/voiceSweep");
-
-function isMaintenanceActive(appSettings, userId) {
-  if (!appSettings.maintenanceMode) return false;
-  return !MAINTENANCE_BYPASS_USER_IDS.has(String(userId || ""));
-}
 
 module.exports = (server) => {
   const io = SocketIO(server, {
@@ -348,11 +343,11 @@ module.exports = (server) => {
       return;
     }
 
-    const appSettings = await AppSettings.getSettings();
-    if (isMaintenanceActive(appSettings, playerId)) {
-      socket.emit("maintenanceMode", {
-        message: appSettings.maintenanceMessage,
-      });
+    if (await refuseForMaintenance(socket, playerId)) return;
+
+    const wait = await leaveWait.refusal(playerId);
+    if (wait) {
+      socket.emit("joinError", wait);
       return;
     }
 
@@ -439,12 +434,11 @@ module.exports = (server) => {
         try {
           const hostId = socketPlayerId(socket, host);
           if (!hostId) return;
-          // Check maintenance mode
-          const appSettings = await AppSettings.getSettings();
-          if (isMaintenanceActive(appSettings, hostId)) {
-            socket.emit("maintenanceMode", {
-              message: appSettings.maintenanceMessage,
-            });
+          if (await refuseForMaintenance(socket, hostId)) return;
+
+          const wait = await leaveWait.refusal(hostId);
+          if (wait) {
+            socket.emit("joinError", wait);
             return;
           }
 
@@ -528,13 +522,7 @@ module.exports = (server) => {
             return;
           }
 
-          const appSettings = await AppSettings.getSettings();
-          if (isMaintenanceActive(appSettings, userId)) {
-            socket.emit("maintenanceMode", {
-              message: appSettings.maintenanceMessage,
-            });
-            return;
-          }
+          if (await refuseForMaintenance(socket, userId)) return;
 
           if (socket.gameRoomId && socket.gameRoomId !== roomId) {
             await leaveCurrentRoom(socket);
@@ -619,11 +607,10 @@ module.exports = (server) => {
         try {
           const playerId = socketPlayerId(socket, claimed);
           if (!playerId) return;
-          const appSettings = await AppSettings.getSettings();
-          if (isMaintenanceActive(appSettings, playerId)) {
-            socket.emit("maintenanceMode", {
-              message: appSettings.maintenanceMessage,
-            });
+          if (await refuseForMaintenance(socket, playerId)) return;
+          const wait = await leaveWait.refusal(playerId);
+          if (wait) {
+            socket.emit("joinError", wait);
             return;
           }
           presenceService.attachSocket(socket, playerId);
@@ -707,7 +694,20 @@ module.exports = (server) => {
       });
     });
 
-    socket.on("home", (clientUserId) =>
+    // Minutes the player would wait if they left their running game now.
+    socket.on("leaveCost", async (clientUserId, ack) => {
+      // Right after a reconnect this can arrive before the rejoin names the player.
+      const playerId = socket.playerId || socketPlayerId(socket, clientUserId);
+      if (typeof ack !== "function" || !playerId) return;
+      try {
+        ack({ minutes: await leaveWait.nextWait(playerId) });
+      } catch (err) {
+        console.error("[leaveCost] error:", err);
+      }
+    });
+
+    // opts.quit: they confirmed leaving a running game (not a crash, a drop or a reopened app).
+    socket.on("home", (clientUserId, opts) =>
       inRoomQueue(socket, async () => {
         // Prefer the trusted server-side socket.playerId; fall back to the
         // client-supplied userId so a fresh socket sitting on the home screen
@@ -750,11 +750,16 @@ module.exports = (server) => {
             if (wasSpectator) {
               await leaveSpectator(io, socket, roomId, playerId);
             } else {
-              await leaveRoom(io, socket, roomId, playerId, true);
+              await leaveRoom(io, socket, roomId, playerId, true, opts?.quit === true);
             }
           } catch (err) {
             console.error("[home] leave failed:", err);
           }
+        }
+
+        if (playerId) {
+          const waitSeconds = await leaveWait.secondsLeft(playerId).catch(() => 0);
+          if (waitSeconds) socket.emit("leaveWait", { waitSeconds });
         }
       }),
     );
