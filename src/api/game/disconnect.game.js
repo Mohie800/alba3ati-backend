@@ -124,7 +124,12 @@ const handleGracePeriodExpiry = async (io, roomId, playerId) => {
     }
 
     const player = findPlayer(room, playerId);
+    // Their open chores stop counting at the next meeting (hella/phases.game.js).
+    const choresLeft = room.mode === "hella" && player && !room.hella.left.includes(String(playerId));
+    if (choresLeft) room.hella.left.push(String(playerId));
     if (!player || player.status === "dead") {
+      if (room.mode === "hella" && player && !player.leftMidGame) player.leftDead = true;
+      if (room.isModified()) await room.save();
       await require("./secondRoom.game").refreshSecondRoom(io, roomId);
       return;
     }

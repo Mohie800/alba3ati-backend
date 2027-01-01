@@ -43,16 +43,16 @@ function startCheck(roomId, playerIds, force, now = Date.now()) {
   return { ok: false, waiting, canForceAt };
 }
 
-function broadcast(io, roomId) {
-  io.to(roomId).emit("hellaReadyState", {
-    roomId,
-    packVersion: currentPackVersion(),
-    ready: readyIds(roomId),
-    canForceAt: entry(roomId).since + FORCE_START_AFTER_MS,
-    serverNow: Date.now(),
-  });
-}
+const snapshot = (roomId) => ({
+  roomId,
+  packVersion: currentPackVersion(),
+  ready: readyIds(roomId),
+  canForceAt: entry(roomId).since + FORCE_START_AFTER_MS,
+  serverNow: Date.now(),
+});
+
+const broadcast = (io, roomId) => io.to(roomId).emit("hellaReadyState", snapshot(roomId));
 
 const clear = (roomId) => rooms.delete(roomId);
 
-module.exports = { set, modeSet, readyIds, startCheck, broadcast, clear, FORCE_START_AFTER_MS };
+module.exports = { set, modeSet, readyIds, startCheck, snapshot, broadcast, clear, FORCE_START_AFTER_MS };

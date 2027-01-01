@@ -1,5 +1,6 @@
 const Friendship = require("../models/friendship.model");
 const User = require("../models/user.model");
+const { withRoomLock } = require("../game/roomLock");
 const {
   invalidateFriendsCache,
   getCachedFriends,
@@ -17,6 +18,18 @@ function setEmitToUser(fn) {
 
 const MAX_FRIENDS = 200;
 
+/** One change at a time per pair: two people adding each other at once must not leave two requests. */
+const perPair = (fn) => (a, b) => withRoomLock(`friends:${[String(a), String(b)].sort().join(":")}`, () => fn(a, b));
+
+/** Pairs from before the lock may hold a request each way; the unused one goes once they are friends. */
+const dropReverseRequest = (userId, otherId) =>
+  Friendship.deleteMany({ requester: userId, recipient: otherId, status: "pending" });
+
+async function emitPendingCount(userId) {
+  const count = await Friendship.countDocuments({ recipient: userId, status: "pending" });
+  emitToUser(userId, "pendingRequestCount", { count });
+}
+
 /**
  * Send a friend request from userId to targetUserId.
  */
@@ -27,8 +40,8 @@ async function sendRequest(userId, targetUserId) {
 
   // Check both users exist
   const [user, target] = await Promise.all([
-    User.findById(userId).select("name frame nameColor equippedProfilePicture stats friendCount"),
-    User.findById(targetUserId).select("name frame nameColor equippedProfilePicture stats friendCount notificationPreferences expoPushToken"),
+    User.findById(userId).select("name level frame nameColor equippedProfilePicture stats friendCount"),
+    User.findById(targetUserId).select("name level frame nameColor equippedProfilePicture stats friendCount notificationPreferences expoPushToken"),
   ]);
   if (!user || !target) {
     throw Object.assign(new Error("المستخدم غير موجود"), { status: 404 });
@@ -40,20 +53,24 @@ async function sendRequest(userId, targetUserId) {
   }
 
   // Check for existing friendship in either direction
-  const existing = await Friendship.findOne({
+  const rows = await Friendship.find({
     $or: [
       { requester: userId, recipient: targetUserId },
       { requester: targetUserId, recipient: userId },
     ],
   });
+  const existing =
+    rows.find((r) => r.status === "blocked") ||
+    rows.find((r) => r.status === "accepted") ||
+    rows.find((r) => r.requester.toString() === targetUserId) ||
+    rows[0];
 
   if (existing) {
-    if (existing.status === "accepted") {
-      throw Object.assign(new Error("أنتما أصدقاء بالفعل"), { status: 400 });
-    }
     if (existing.status === "blocked") {
       throw Object.assign(new Error("لا يمكن إرسال طلب صداقة"), { status: 400 });
     }
+    // The tapper's screen was behind: answer with how things stand.
+    if (existing.status === "accepted") return { autoAccepted: true };
     // If target already sent a request to this user, auto-accept
     if (
       existing.status === "pending" &&
@@ -62,6 +79,7 @@ async function sendRequest(userId, targetUserId) {
       existing.status = "accepted";
       existing.acceptedAt = new Date();
       await existing.save();
+      await dropReverseRequest(userId, targetUserId);
 
       await Promise.all([
         User.findByIdAndUpdate(userId, { $inc: { friendCount: 1 } }),
@@ -85,12 +103,13 @@ async function sendRequest(userId, targetUserId) {
             presence,
           },
         });
+        await emitPendingCount(userId);
       }
 
       return { autoAccepted: true };
     }
-    // Duplicate pending request
-    throw Object.assign(new Error("الطلب مُرسَل بالفعل"), { status: 400 });
+    // Already waiting for an answer: no second request and no second notification.
+    return { sent: true };
   }
 
   // Create new pending request
@@ -136,12 +155,21 @@ async function acceptRequest(userId, requesterId) {
   });
 
   if (!friendship) {
+    const friends = await Friendship.exists({
+      status: "accepted",
+      $or: [
+        { requester: requesterId, recipient: userId },
+        { requester: userId, recipient: requesterId },
+      ],
+    });
+    if (friends) return { accepted: true };
     throw Object.assign(new Error("طلب الصداقة غير موجود"), { status: 404 });
   }
 
   friendship.status = "accepted";
   friendship.acceptedAt = new Date();
   await friendship.save();
+  await dropReverseRequest(userId, requesterId);
 
   await Promise.all([
     User.findByIdAndUpdate(userId, { $inc: { friendCount: 1 } }),
@@ -153,7 +181,7 @@ async function acceptRequest(userId, requesterId) {
 
   // Notify requester
   if (emitToUser) {
-    const accepter = await User.findById(userId).select("name frame nameColor equippedProfilePicture stats");
+    const accepter = await User.findById(userId).select("name level frame nameColor equippedProfilePicture stats");
     const presence = getPresence(userId);
     emitToUser(requesterId, "friendRequestAccepted", {
       friend: {
@@ -219,6 +247,8 @@ async function cancelRequest(userId, targetUserId) {
   if (!result) {
     throw Object.assign(new Error("الطلب غير موجود"), { status: 404 });
   }
+
+  if (emitToUser) await emitPendingCount(targetUserId);
 
   return { cancelled: true };
 }
@@ -399,7 +429,7 @@ async function getBlockedUsers(userId, page = 1, limit = 20) {
 
   const [blocks, total] = await Promise.all([
     Friendship.find(filter)
-      .populate("recipient", "name frame nameColor equippedProfilePicture")
+      .populate("recipient", "name level frame nameColor equippedProfilePicture")
       .sort({ updatedAt: -1 })
       .skip(skip)
       .limit(limit)
@@ -415,6 +445,7 @@ async function getBlockedUsers(userId, page = 1, limit = 20) {
       name: u.name,
       frame: u.frame,
       nameColor: u.nameColor || null,
+      level: u.level || 1,
       equippedProfilePicture: u.equippedProfilePicture || null,
     }));
 
@@ -434,8 +465,8 @@ async function getFriends(userId, page = 1, limit = 20) {
   const [friendships, total] = await Promise.all([
     Friendship.find(filter)
       .populate([
-        { path: "requester", select: "name frame nameColor equippedProfilePicture stats" },
-        { path: "recipient", select: "name frame nameColor equippedProfilePicture stats" },
+        { path: "requester", select: "name level frame nameColor equippedProfilePicture stats" },
+        { path: "recipient", select: "name level frame nameColor equippedProfilePicture stats" },
       ])
       .skip(skip)
       .limit(limit)
@@ -451,6 +482,7 @@ async function getFriends(userId, page = 1, limit = 20) {
       name: friend.name,
       frame: friend.frame,
       nameColor: friend.nameColor || null,
+      level: friend.level || 1,
       equippedProfilePicture: friend.equippedProfilePicture || null,
       stats: friend.stats,
       presence: getPresence(friend._id.toString()),
@@ -479,7 +511,7 @@ async function getIncomingRequests(userId, page = 1, limit = 20) {
     recipient: userId,
     status: "pending",
   })
-    .populate("requester", "name frame nameColor equippedProfilePicture stats")
+    .populate("requester", "name level frame nameColor equippedProfilePicture stats")
     .sort({ createdAt: -1 })
     .skip(skip)
     .limit(limit)
@@ -502,7 +534,7 @@ async function getOutgoingRequests(userId, page = 1, limit = 20) {
     requester: userId,
     status: "pending",
   })
-    .populate("recipient", "name frame nameColor equippedProfilePicture stats")
+    .populate("recipient", "name level frame nameColor equippedProfilePicture stats")
     .sort({ createdAt: -1 })
     .skip(skip)
     .limit(limit)
@@ -535,6 +567,10 @@ async function getBatchStatus(userId, targetUserIds) {
   for (const targetId of targetUserIds) {
     statuses[targetId] = "none";
   }
+
+  // A pair can hold two rows (old double requests): friends first, then the request waiting for me.
+  const rank = (f) => (f.status === "accepted" ? 2 : f.status === "pending" && f.requester.toString() !== userId ? 1 : 0);
+  friendships.sort((a, b) => rank(a) - rank(b));
 
   for (const f of friendships) {
     const requesterId = f.requester.toString();
@@ -575,7 +611,7 @@ async function searchPlayers(userId, query, page = 1, limit = 15) {
     const targetId = query.trim();
     if (targetId === userId) return [];
     const user = await User.findById(targetId)
-      .select("name frame nameColor equippedProfilePicture stats")
+      .select("name level frame nameColor equippedProfilePicture stats")
       .lean();
     users = user ? [user] : [];
   } else {
@@ -583,7 +619,7 @@ async function searchPlayers(userId, query, page = 1, limit = 15) {
       { _id: { $ne: userId }, $text: { $search: query } },
       { score: { $meta: "textScore" } },
     )
-      .select("name frame nameColor equippedProfilePicture stats")
+      .select("name level frame nameColor equippedProfilePicture stats")
       .sort({ score: { $meta: "textScore" } })
       .skip(skip)
       .limit(limit)
@@ -600,6 +636,7 @@ async function searchPlayers(userId, query, page = 1, limit = 15) {
     name: u.name,
     frame: u.frame,
     nameColor: u.nameColor || null,
+    level: u.level || 1,
     equippedProfilePicture: u.equippedProfilePicture || null,
     stats: { gamesWon: u.stats?.gamesWon, gamesPlayed: u.stats?.gamesPlayed },
     friendshipStatus: statuses[u._id.toString()] || "none",
@@ -630,13 +667,13 @@ async function getFriendIds(userId) {
 
 module.exports = {
   setEmitToUser,
-  sendRequest,
-  acceptRequest,
-  declineRequest,
-  cancelRequest,
-  removeFriend,
-  blockPlayer,
-  unblockPlayer,
+  sendRequest: perPair(sendRequest),
+  acceptRequest: perPair(acceptRequest),
+  declineRequest: perPair(declineRequest),
+  cancelRequest: perPair(cancelRequest),
+  removeFriend: perPair(removeFriend),
+  blockPlayer: perPair(blockPlayer),
+  unblockPlayer: perPair(unblockPlayer),
   getFriends,
   getIncomingRequests,
   getOutgoingRequests,

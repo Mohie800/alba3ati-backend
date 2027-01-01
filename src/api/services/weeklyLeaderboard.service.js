@@ -85,7 +85,7 @@ async function getRanking(week, skip, limit) {
     .sort(RANK_SORT)
     .skip(skip)
     .limit(limit)
-    .populate("user", "name frame nameColor equippedProfilePicture")
+    .populate("user", "name level frame nameColor equippedProfilePicture")
     .lean();
 }
 

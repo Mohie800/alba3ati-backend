@@ -8,7 +8,7 @@ const { verifySsvQuery } = require("../services/admobSsv.service");
 
 exports.getBalance = async (req, res) => {
   try {
-    const user = await User.findById(req.params.userId).select("coins");
+    const user = await User.findById(req.params.userId).select("coins xp");
     if (!user) {
       return res.status(404).json({ success: false, message: "User not found" });
     }
@@ -28,7 +28,7 @@ exports.getBalance = async (req, res) => {
 
     res.json({
       success: true,
-      data: { coins: user.coins, adsWatchedToday, maxAdsPerDay, adReward, gameComplete, gameWin },
+      data: { coins: user.coins, xp: user.xp || 0, adsWatchedToday, maxAdsPerDay, adReward, gameComplete, gameWin },
     });
   } catch (err) {
     res.status(500).json({ success: false, message: "Server error" });

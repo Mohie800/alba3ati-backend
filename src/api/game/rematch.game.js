@@ -12,6 +12,7 @@ const { seatSocket, getPlayerSockets, socketsIn } = require("./roomMembership");
 const { freeSeat, watcherSockets } = require("./seats.game");
 const { refreshSecondRoom } = require("./secondRoom.game");
 const { markDealt } = require("./gameRecord.game");
+const { releaseColors, reclaimColors } = require("./hella/colors.game");
 const { clearAllGracePeriodsForRoom } = require("./disconnect.game");
 const { getBlockedIds } = require("../services/friendship.service");
 const {
@@ -78,6 +79,7 @@ const startRematch = lockedByRoom(async (io, socket, { roomId }) => {
     setPhase(room, "rematch", REMATCH_TIME);
     room.rematchAccepted = [socket.playerId]; // Host auto-accepts
     room.rematchQueue = [];
+    releaseColors(room.players.filter((p) => p.leftMidGame && pidOf(p) !== socket.playerId));
     const wasWaiting = room.secondRoomIds.includes(socket.playerId);
     room.secondRoomIds = room.secondRoomIds.filter((id) => id !== socket.playerId);
     await room.save();
@@ -119,6 +121,7 @@ const acceptRematch = lockedByRoom(async (io, socket, { roomId }) => {
     }
 
     room.rematchAccepted.push(playerId);
+    reclaimColors(room.players.filter((p) => pidOf(p) === playerId));
     const wasWaiting = room.secondRoomIds.includes(playerId);
     room.secondRoomIds = room.secondRoomIds.filter((id) => id !== playerId);
     await room.save();
@@ -373,6 +376,7 @@ const resetRoomForRematch = (room) => {
   }
 
   // Reset player states
+  reclaimColors(room.players);
   room.players.forEach((p) => {
     p.roleId = null;
     p.dealtRoleId = null;

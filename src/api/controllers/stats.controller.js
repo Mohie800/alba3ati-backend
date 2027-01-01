@@ -452,6 +452,7 @@ const TX_TYPES = [
   "admin_adjust",
   "referral_bonus",
   "weekly_reward",
+  "level_up",
 ];
 
 // GET /api/admin/coin-transactions?type=&direction=earn|spend&search=<player>&from=&to=&page=

@@ -24,6 +24,9 @@ const gameRecordSchema = new mongoose.Schema({
       status: { type: String, enum: ["alive", "dead"] },
       kills: { type: Number, default: 0 },
       leftMidGame: { type: Boolean, default: false },
+      leftDead: { type: Boolean }, // hella: left after dying
+      chores: { type: Number }, // hella villagers: chores done
+      xp: { type: Number }, // hella: XP from this game, before the first-win bonus and the daily cap
       phone: { type: Number }, // same number = same phone; unset when not shared
     },
   ],

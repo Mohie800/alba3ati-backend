@@ -8,6 +8,7 @@ const { PLAYER_POPULATE, pidOf } = require("../roomUtils");
 const { decideWinner } = require("../engine/rules");
 const { broadcastRoomsUpdate } = require("../roomsList");
 const R = require("./rules.game");
+const { scoreGame } = require("./xp.game");
 const { sims } = require("./sim.game");
 const { markDealt, logOf } = require("../gameRecord.game");
 const { currentPackVersion, levelFor } = require("./level.game");
@@ -35,6 +36,7 @@ function matchInfo(room) {
         name: p.player.name || "",
         character: p.player.hellaCharacter || "man",
         pet: p.player.hellaLoadout?.pet || null,
+        color: p.color,
         roleId: p.roleId,
         alive: p.status === "alive",
       })),
@@ -65,8 +67,11 @@ const startHellaGame = (io, socket, roomId, force = false) =>
       socket.emit("startGameError", { message: `الحلة تحتاج ${R.HELLA_MIN_PLAYERS} لاعبين على الأقل` });
       return;
     }
-    const check = require("./readiness.game").startCheck(roomId, real.map(pidOf), force);
+    const readiness = require("./readiness.game");
+    const check = readiness.startCheck(roomId, real.map(pidOf), force);
     if (!check.ok) {
+      // A pack published while they waited: lobbies see they're behind and fetch it.
+      readiness.broadcast(io, roomId);
       socket.emit("startGameError", { message: "استنى الكل يكمّلوا تحميل الحلة", hellaWaiting: check.waiting, canForceAt: check.canForceAt });
       return;
     }
@@ -92,6 +97,7 @@ async function dealAndWalk(io, room) {
     p.roleId = roles[pidOf(p)];
     p.status = "alive";
     p.playStatus = "playing";
+    p.leftDead = false;
   });
   markDealt(room);
   // The pack published now is the one this game is played on, to the end.
@@ -103,6 +109,10 @@ async function dealAndWalk(io, room) {
   room.hella.drumUsedBy = [];
   room.hella.shieldUsedBy = [];
   room.hella.shields = [];
+  room.hella.left = [];
+  room.hella.scores = [];
+  room.hella.star = null;
+  room.hella.shortGame = false;
   room.hella.meeting = { reason: null, by: null, found: null, zone: null, victims: [] };
   room.discussionTime = R.HELLA_DISCUSSION_TIME;
   room.roundNumber = 1;
@@ -110,8 +120,21 @@ async function dealAndWalk(io, room) {
   await startWalk(io, room);
 }
 
-/** Populated room, already past any win check. */
+/** The leavers' open chores stop counting. True if that ended the game (the rest were all done). */
+async function excuseLeavers(io, room) {
+  const left = [...(room.hella.left || [])];
+  if (!left.length) return false;
+  room.hella.left = [];
+  if (!R.excuseChores(room.hella.chores, left)) return false;
+  sims.get(room.roomId)?.setProgress(R.choreProgress(room.hella.chores));
+  if (!R.choresComplete(room.hella.chores)) return false;
+  await finishGame(io, room, "2", "chores");
+  return true;
+}
+
+/** Populated room, already past the alive-count win check. */
 async function startWalk(io, room) {
+  if (await excuseLeavers(io, room)) return;
   room.hella.walkStartedAt = new Date();
   room.hella.bodies = [];
   setPhase(room, "walk", R.WALK_TIME);
@@ -127,6 +150,7 @@ async function startWalk(io, room) {
 
 /** Ends the walk: everyone to the ديوان, every body found so far is announced. */
 async function startMeeting(io, room, { reason, by = null, found = null }) {
+  if (await excuseLeavers(io, room)) return;
   const bodies = room.hella.bodies || [];
   const foundBody = found ? bodies.find((b) => b.player === found) : null;
   room.hella.meeting = {
@@ -203,7 +227,33 @@ async function ensureMatch(sim, roomId) {
   if (room.gamePhase === "walk") sim.beginWalk(endsAtOf(room));
 }
 
+/** Fills in the scores and the star of a game that just ended. Mutates only. */
+function scoreRoom(room, win, endedAt) {
+  const { didPlayerWin } = require("../statsUpdate.game");
+  const score = scoreGame({
+    players: room.players
+      .filter((p) => p.player)
+      .map((p) => ({
+        id: pidOf(p),
+        roleId: p.roleId,
+        status: p.status,
+        kills: p.kills,
+        left: p.leftMidGame,
+        leftDead: p.leftDead,
+        outcome: didPlayerWin(p.roleId, win),
+      })),
+    chores: room.hella.chores,
+    votes: (room.actionLog || []).filter((a) => a.type === "vote"),
+    seconds: room.deal?.at ? (endedAt - room.deal.at) / 1000 : null,
+  });
+  room.hella.scores = score.players;
+  room.hella.star = score.star;
+  room.hella.shortGame = score.short;
+  return score;
+}
+
 module.exports = {
+  scoreRoom,
   setSimFactory,
   matchInfo,
   startHellaGame,

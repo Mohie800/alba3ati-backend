@@ -3,10 +3,11 @@ const Room = require("../models/room.model");
 const { setPhase, startPhaseTimer, cancelTimer } = require("./timer.game");
 const { advanceToVoting } = require("./skipDiscussion.game");
 const { getRoleDeclarations } = require("./declareRole.game");
-const { updatePlayerStats } = require("./statsUpdate.game");
+const { updatePlayerStats, didPlayerWin } = require("./statsUpdate.game");
 const { recordGameEnd } = require("./dailyStats.game");
 const { recordGame } = require("./gameRecord.game");
-const { PLAYER_POPULATE } = require("./roomUtils");
+const { PLAYER_POPULATE, pidOf } = require("./roomUtils");
+const { awardXp } = require("../services/xp.service");
 const { decideWinner } = require("./engine/rules");
 const scriptGuard = require("../services/scriptGuard.service");
 
@@ -27,6 +28,21 @@ const replaceLostHost = async (io, room) => {
   announceHost(io, room);
 };
 
+// Saves everyone's XP; level-up coins go into the balances the app is about to show.
+const giveXp = async (room, win, score, endedAt, coinRewards) => {
+  const won = new Set(room.players.filter((p) => p.player && didPlayerWin(p.roleId, win) === "win").map(pidOf));
+  const xp = await awardXp(score, won, endedAt, { roomId: room.roomId, gameNumber: room.gamesCompleted });
+  for (const p of room.players) {
+    const mine = xp[pidOf(p)];
+    if (!mine) continue;
+    // Populated before the game ended.
+    p.player.level = mine.to.level;
+    p.player.xp = mine.total;
+    if (coinRewards[pidOf(p)]) coinRewards[pidOf(p)].newBalance = mine.balance;
+  }
+  return xp;
+};
+
 // Ends the game with `win` in one save. Room populated, under the room lock.
 const finishGame = async (io, room, win, endedBy) => {
   const roomId = room.roomId;
@@ -42,6 +58,7 @@ const finishGame = async (io, room, win, endedBy) => {
     rounds: room.roundNumber,
   });
   if (room.gameHistory.length > 50) room.gameHistory.splice(0, room.gameHistory.length - 50);
+  const score = room.mode === "hella" ? require("./hella/phases.game").scoreRoom(room, win, endedAt) : null;
   await room.save();
   await recordGame(room, win, endedAt, endedBy);
   const scripted = scriptGuard.enabled() ? scriptGuard.scriptedPlayers(room, endedAt, endedBy) : [];
@@ -49,7 +66,8 @@ const finishGame = async (io, room, win, endedBy) => {
   // A match no people could have played counts for nobody.
   const coinRewards = scripted.length ? {} : await updatePlayerStats(room, win);
   if (!scripted.length) recordGameEnd(room, win);
-  io.to(roomId).emit("gameOver", { room, win, coinRewards });
+  const xp = score && !scripted.length ? await giveXp(room, win, score, endedAt, coinRewards) : undefined;
+  io.to(roomId).emit("gameOver", { room, win, coinRewards, xp });
   if (room.mode === "hella") require("./hella/phases.game").onGameOver(roomId);
   await replaceLostHost(io, room);
 };

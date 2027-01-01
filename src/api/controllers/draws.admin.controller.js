@@ -4,7 +4,7 @@ const DrawRecord = require("../models/drawRecord.model");
 const CoinTransaction = require("../models/coinTransaction.model");
 const E = require("../services/draw.engine");
 
-const EARN_TYPES = ["game_complete", "game_win", "ad_reward", "referral_bonus", "weekly_reward"];
+const EARN_TYPES = ["game_complete", "game_win", "ad_reward", "referral_bonus", "weekly_reward", "level_up"];
 const oid = (id) => new mongoose.Types.ObjectId(id);
 const fail = (res, status, message) => res.status(status).json({ success: false, message });
 

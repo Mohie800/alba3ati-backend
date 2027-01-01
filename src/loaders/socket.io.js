@@ -49,6 +49,7 @@ const {
 } = require("../api/controllers/room.controller");
 const secondRoom = require("../api/game/secondRoom.game");
 const { updateRoomSettings } = require("../api/game/roomSettings.game");
+const { pickColor } = require("../api/game/hella/colors.game");
 const { socketAuth, socketPlayerId, actorOf } = require("../api/middleware/userAuth");
 const {
   MAX_SPECTATORS,
@@ -284,6 +285,13 @@ module.exports = (server) => {
     await seatSocket(io, socket, roomId, playerId);
 
     if (room.status === "playing") {
+      // Back before the next meeting: their chores keep counting. And a ghost who returns gets full XP.
+      if (room.mode === "hella" && (room.hella.left.includes(String(playerId)) || findPlayer(room, playerId)?.leftDead)) {
+        await Room.updateOne(
+          { roomId, "players.player": playerId },
+          { $pull: { "hella.left": String(playerId) }, $set: { "players.$.leftDead": false } },
+        );
+      }
       // Mid-game rejoin: send gameReconnected so frontend restores game state
       const me = findPlayer(room, playerId);
       socket.emit("gameReconnected", {
@@ -382,6 +390,7 @@ module.exports = (server) => {
       socket.emit("joinError", { message: "Failed to join room" });
       return;
     }
+    if (updatedRoom.mode === "hella") await updatedRoom.save(); // gives them a robe colour
 
     await seatSocket(io, socket, roomId, playerId);
 
@@ -473,6 +482,16 @@ module.exports = (server) => {
     socket.on("publicRoom", (arg) => publicRoom(io, socket, arg));
     socket.on("updateRoomSettings", (arg) => updateRoomSettings(io, socket, arg));
     registerMainHandlers(io, socket);
+    socket.on("hellaPickColor", async (arg, ack) => {
+      const reply = typeof ack === "function" ? ack : () => {};
+      if (!arg || !arg.roomId || !consumeActionToken(socket.id)) return reply({ ok: false, reason: "invalid" });
+      reply(
+        await pickColor(io, socket, arg).catch((err) => {
+          console.error("[hellaPickColor] error:", err);
+          return { ok: false, reason: "error" };
+        }),
+      );
+    });
 
     socket.on("joinRoom", (payload) =>
       inRoomQueue(socket, async () => {

@@ -130,6 +130,7 @@ class HellaSim {
       p.name = m.name || p.name;
       p.character = m.character || "man";
       p.pet = m.pet || null;
+      p.color = m.color ?? undefined;
       p.roleId = m.roleId;
       p.alive = m.alive;
       p.shieldUsed = (info.shieldUsedBy || []).includes(m.userId);
@@ -538,6 +539,7 @@ class HellaSim {
       id: p.userId,
       name: p.name,
       c: p.character || "man",
+      k: p.color, // robe colour; missing for ghosts watching
       ...(p.pet ? { lo: { p: p.pet } } : {}),
     }));
     this.emitter.toRoom("roster", { players });

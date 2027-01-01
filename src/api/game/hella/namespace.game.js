@@ -132,6 +132,12 @@ function registerMainHandlers(io, socket) {
     );
   });
 
+  // A lobby that just opened asks who is ready.
+  socket.on("hellaReadyGet", () => {
+    if (!config.hellaEnabled || !socket.gameRoomId || !socket.playerId) return;
+    socket.emit("hellaReadyState", readiness.snapshot(socket.gameRoomId));
+  });
+
   // The client finished downloading (and verifying) a content pack.
   socket.on("hellaReady", (arg, ack) => {
     const reply = typeof ack === "function" ? ack : () => {};

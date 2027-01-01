@@ -11,7 +11,7 @@ exports.getLeaderboard = async (req, res) => {
         .sort({ "stats.gamesWon": -1, "stats.gamesPlayed": 1 })
         .skip(skip)
         .limit(limit)
-        .select("name stats frame nameColor equippedProfilePicture")
+        .select("name level stats frame nameColor equippedProfilePicture")
         .lean(),
       User.countDocuments({ "stats.gamesPlayed": { $gt: 0 } }),
     ]);
@@ -20,6 +20,7 @@ exports.getLeaderboard = async (req, res) => {
       _id: player._id,
       rank: skip + index + 1,
       name: player.name,
+      level: player.level || 1,
       frame: player.frame || null,
       nameColor: player.nameColor || null,
       equippedProfilePicture: player.equippedProfilePicture || null,
@@ -66,12 +67,13 @@ const weekly = require("../services/weeklyLeaderboard.service");
 const publicPlayer = (u) => ({
   _id: u._id,
   name: u.name,
+  level: u.level || 1,
   frame: u.frame || null,
   nameColor: u.nameColor || null,
   equippedProfilePicture: u.equippedProfilePicture || null,
 });
 
-const WINNER_FIELDS = "name frame nameColor equippedProfilePicture";
+const WINNER_FIELDS = "name level frame nameColor equippedProfilePicture";
 
 // GET /api/leaderboard/weekly?page=1&limit=20&userId=
 exports.getWeeklyLeaderboard = async (req, res) => {

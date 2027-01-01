@@ -1,5 +1,7 @@
 const mongoose = require("mongoose");
 const { EventEmitter } = require("events");
+const { choreProgress } = require("../game/hella/rules.game");
+const { fillColors } = require("../game/hella/colors.game");
 const RoomSchema = new mongoose.Schema(
   {
     roomId: { type: String, required: true, unique: true },
@@ -18,7 +20,9 @@ const RoomSchema = new mongoose.Schema(
           enum: ["playing", "done"],
           default: "playing",
         },
+        color: { type: Number, default: null }, // الحلة robe, see hella/colors.game.js
         leftMidGame: { type: Boolean, default: false },
+        leftDead: { type: Boolean, default: false }, // left after dying; secret until the game ends
       },
     ],
     status: {
@@ -46,7 +50,13 @@ const RoomSchema = new mongoose.Schema(
     hella: {
       // Private: who has which chore (Ba3ati get fake ones) and where bodies lie.
       // A short chore has a station; a long one has long (its id), step and readyAt (timed chores).
-      chores: [{ _id: false, player: String, station: String, long: String, step: Number, readyAt: Date, done: Boolean, fake: Boolean }],
+      chores: [{ _id: false, player: String, station: String, long: String, step: Number, readyAt: Date, done: Boolean, fake: Boolean, excused: Boolean }],
+      // Who left since the last meeting; secret, a killed player leaving would give the kill away.
+      left: [{ type: String }],
+      // Set when the game ends (xp.game.js scoreGame): what each player's XP was for, and نجم الحلة.
+      scores: [{ _id: false, player: String, choresDone: Number, goodVotes: Number, finish: Number, win: Number, chores: Number, votes: Number, kills: Number, leftCut: Number, total: Number }],
+      star: { type: String, default: null },
+      shortGame: { type: Boolean, default: false }, // too short to give XP
       bodies: [{ _id: false, player: String, x: Number, y: Number, zone: String, at: Date }],
       drumUsedBy: [{ type: String }],
       // العمدة's shield: who used theirs, and who is shielded now (both secret: stripped in toJSON).
@@ -151,13 +161,15 @@ RoomSchema.index({ "players.player": 1, status: 1 });
 RoomSchema.set("toJSON", {
   transform(doc, ret) {
     if (Array.isArray(ret.players)) ret.players = ret.players.filter((p) => p.player);
-    (ret.players || []).forEach((p) => delete p.dealtRoleId);
+    (ret.players || []).forEach((p) => {
+      delete p.dealtRoleId;
+      delete p.leftDead;
+    });
     delete ret.deal;
     delete ret.actionLog;
     if (ret.hella) {
-      const { chores, bodies, shields, shieldUsedBy, ...pub } = ret.hella;
-      const real = (chores || []).filter((c) => !c.fake);
-      ret.hella = { ...pub, progress: { done: real.filter((c) => c.done).length, total: real.length } };
+      const { chores, bodies, shields, shieldUsedBy, left, ...pub } = ret.hella;
+      ret.hella = { ...pub, progress: choreProgress(chores) };
     }
     return ret;
   },
@@ -167,6 +179,9 @@ RoomSchema.set("toJSON", {
 const roomEvents = new EventEmitter();
 RoomSchema.pre("save", function () {
   this.$locals.statusChanged = this.isNew || this.isModified("status");
+});
+RoomSchema.pre("save", function () {
+  return fillColors(this);
 });
 RoomSchema.post("save", function (doc) {
   if (doc.$locals.statusChanged) {

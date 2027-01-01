@@ -20,6 +20,7 @@ const logOf = (room, type, player, target, target2) => ({
 // Never throws: a failed record must not stop the game from ending.
 async function recordGame(room, result, endedAt, endedBy = null) {
   try {
+    const scores = new Map((room.mode === "hella" ? room.hella?.scores || [] : []).map((s) => [s.player, s]));
     const deal = room.deal || {};
     const phones = sharedPhones(room.players.map(pidOf).filter(Boolean));
     const isNew = !!deal.at; // false for games dealt before records existed
@@ -46,6 +47,9 @@ async function recordGame(room, result, endedAt, endedBy = null) {
           status: p.status,
           kills: p.kills || 0,
           leftMidGame: !!p.leftMidGame,
+          leftDead: p.leftDead || undefined,
+          chores: scores.get(pidOf(p))?.choresDone,
+          xp: scores.get(pidOf(p))?.total,
           phone: phones.get(pidOf(p)),
         })),
       actions: (room.actionLog || []).map(({ round, type, player, target, target2, at }) => ({

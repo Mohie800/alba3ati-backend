@@ -12,6 +12,7 @@ const { cancelTimer } = require("../game/timer.game");
 const { handleQuickPlayLeave } = require("../game/quickPlay.game");
 const { QUICK_PLAY_GRACE_PERIOD } = require("../../utils/constants");
 const { clearRematchTimer } = require("../game/rematch.game");
+const { releaseColors } = require("../game/hella/colors.game");
 const { withRoomLock } = require("../game/roomLock");
 const { PLAYER_POPULATE, pidOf } = require("../game/roomUtils");
 const { getActiveRooms, broadcastRoomsUpdate } = require("../game/roomsList");
@@ -131,7 +132,8 @@ const leaveRoomLocked = async (io, roomId, playerId, intentional) => {
         newHost = await passHost(io, room);
         if (!newHost) return endRoom(io, room);
       }
-      // Their seat goes to a waiting watcher.
+      // Their seat goes to a waiting watcher, their colour to whoever wants it.
+      releaseColors(room.players.filter((p) => pidOf(p) === playerId));
       room.rematchAccepted = room.rematchAccepted.filter((id) => id !== playerId);
       room.secondRoomIds = room.secondRoomIds.filter((id) => id !== playerId);
     } else if (intentional) {

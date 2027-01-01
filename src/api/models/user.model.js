@@ -17,6 +17,7 @@ const userSchema = new mongoose.Schema({
   // above, which holds the Google account photo URL for google-auth users.
   equippedProfilePicture: { type: String, default: null },
   hellaCharacter: { type: String, enum: ["man", "woman"], default: "man" }, // who they walk as in الحلة
+  hellaColor: { type: Number, default: null }, // the robe colour they last chose
   coins: { type: Number, default: 0 },
   ownedFrames: [{ type: String }],
   ownedNameColors: [{ type: String }],
@@ -71,6 +72,16 @@ const userSchema = new mongoose.Schema({
   // Admin only; select: false keeps it out of every other response.
   lastSeenAt: { type: Date, select: false },
   createdAt: { type: Date, default: Date.now },
+  // الحلة levels (game/hella/xp.game.js). level follows xp; both are public.
+  xp: { type: Number, default: 0 },
+  level: { type: Number, default: 1 },
+  // Today's XP (Khartoum day), for the daily cap and the first-win bonus. Private.
+  xpDay: {
+    day: { type: String, default: null },
+    earned: { type: Number, default: 0 },
+    won: { type: Boolean, default: false },
+  },
+  xpBackfilled: { type: Number }, // XP given once for games before levels existed
   stats: {
     gamesPlayed: { type: Number, default: 0 },
     gamesWon: { type: Number, default: 0 },

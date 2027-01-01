@@ -72,9 +72,9 @@ function advanceLong(level, id, step, now) {
   return { step: next, readyAt: c.kind === "timed" ? now + c.waitMs : null, done: false };
 }
 
-/** Dead villagers' chores stay in the total: their ghosts can still finish them. */
+/** Dead villagers' chores stay in the total (their ghosts can finish them); a leaver's open ones are excused. */
 function choreProgress(chores) {
-  const real = (chores || []).filter((c) => !c.fake);
+  const real = (chores || []).filter((c) => !c.fake && (c.done || !c.excused));
   return { done: real.filter((c) => c.done).length, total: real.length };
 }
 
@@ -82,6 +82,13 @@ const choresComplete = (chores) => {
   const { done, total } = choreProgress(chores);
   return total > 0 && done >= total;
 };
+
+/** Mutates: the open chores of players who left no longer count. True if any changed. */
+function excuseChores(chores, left) {
+  const open = (chores || []).filter((c) => !c.done && !c.excused && left.includes(c.player));
+  for (const c of open) c.excused = true;
+  return open.length > 0;
+}
 
 module.exports = {
   BA3ATI,
@@ -102,4 +109,5 @@ module.exports = {
   advanceLong,
   choreProgress,
   choresComplete,
+  excuseChores,
 };

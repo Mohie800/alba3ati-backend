@@ -77,8 +77,8 @@ const recoverRoom = async (io, roomId) => {
     if (!playerId) continue;
     if (room.status === "waiting") {
       startWaitingGracePeriod(io, roomId, playerId, RESTART_GRACE_PERIOD);
-    } else if (p.status === "alive" || room.gamePhase === "gameOver" || room.gamePhase === "rematch") {
-      // After a game the dead keep their seat for the rematch too.
+    } else if (p.status === "alive" || room.mode === "hella" || room.gamePhase === "gameOver" || room.gamePhase === "rematch") {
+      // After a game the dead keep their seat for the rematch too; in hella their chores still count.
       startGracePeriod(io, roomId, playerId, RESTART_GRACE_PERIOD);
     }
   }

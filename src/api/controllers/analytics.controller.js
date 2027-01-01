@@ -9,7 +9,7 @@ const dayOf = (d) => dayFmt.format(d);
 const addDays = (day, n) => new Date(Date.parse(day + "T00:00:00Z") + n * 86400000).toISOString().slice(0, 10);
 const pct = (a, b) => (b ? Math.round((a / b) * 1000) / 10 : null);
 
-const EARN = { game_complete: "games", game_win: "games", ad_reward: "ads", weekly_reward: "prizes", referral_bonus: "prizes" };
+const EARN = { game_complete: "games", game_win: "games", ad_reward: "ads", weekly_reward: "prizes", referral_bonus: "prizes", level_up: "prizes" };
 const SPEND = { draw: "draws", shop_purchase: "shop", role_purchase: "shop" };
 
 // GET /admin/analytics/growth?days=30
